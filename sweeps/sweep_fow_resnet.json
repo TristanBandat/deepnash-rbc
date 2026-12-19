@@ -1,0 +1,129 @@
+{
+  "_comment": "Do the ResNet findings from RBC hold for Fog of War? The base is the recipe of v0.14.0, the highest rated RBC run: 16 frames, eta 0.5, lr 5e-5, 80k steps. Two questions: eta 0.5 against 0.2 (three seeds each), and 8 or 32 frames against 16 (two seeds each). In RBC, runs with identical settings, even with the same seed, peaked up to ~175 Elo apart (v0.14.0 894, v0.52.0 842, v0.34.0 718), so compare the averages of the seeds and read only large differences as real. Seed 0 of every setting runs first: stopping early still leaves a complete, if noisy, comparison.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 16,
+    "network.arch": "resnet",
+    "network.channels": 128,
+    "network.blocks": 6,
+    "network.enc_blocks": 4,
+    "network.value_hidden": 128,
+    "network.mixer_dim": 128,
+    "network.mixer_layers": 2,
+    "network.max_seq": 512,
+    "network.nhead": 4,
+    "rnad.eta": 0.5,
+    "rnad.lr": 5e-05,
+    "rnad.lr_schedule": "constant",
+    "rnad.iteration_steps": 1000,
+    "rnad.neurd_clip": 2.5,
+    "rnad.full_action_neurd": true,
+    "rnad.gamma": 1.0,
+    "rnad.rho_clip": 1.0,
+    "rnad.c_clip": 1.0,
+    "rnad.value_coef": 1.0,
+    "rnad.grad_clip": 10.0,
+    "rnad.amp": true,
+    "train.total_iters": 80000,
+    "train.batch_trajectories": 32,
+    "train.buffer_capacity": 4096,
+    "train.checkpoint_every": 10000,
+    "train.async_actors": 16,
+    "train.drain_per_cycle": 64,
+    "train.traj_queue_size": 256,
+    "train.weight_broadcast_every": 20,
+    "train.fow_max_turns": 300,
+    "train.eval_every": 0
+  },
+  "runs": [
+    {
+      "name": "fow-resnet-base-s0",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-resnet-eta0.2-s0",
+      "bump": "minor",
+      "overrides": {
+        "rnad.eta": 0.2,
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-resnet-h8-s0",
+      "bump": "minor",
+      "overrides": {
+        "encoding.history": 8,
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-resnet-h32-s0",
+      "bump": "minor",
+      "overrides": {
+        "encoding.history": 32,
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-resnet-base-s1",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-resnet-eta0.2-s1",
+      "bump": "minor",
+      "overrides": {
+        "rnad.eta": 0.2,
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-resnet-h8-s1",
+      "bump": "minor",
+      "overrides": {
+        "encoding.history": 8,
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-resnet-h32-s1",
+      "bump": "minor",
+      "overrides": {
+        "encoding.history": 32,
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-resnet-base-s2",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 2
+      }
+    },
+    {
+      "name": "fow-resnet-eta0.2-s2",
+      "bump": "minor",
+      "overrides": {
+        "rnad.eta": 0.2,
+        "train.seed": 2
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}

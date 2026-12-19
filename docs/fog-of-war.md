@@ -6,10 +6,17 @@ yet, so there are no results.
 
 ```sh
 uv run deepnash-train-async --variant fow --arch gru
-uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow.json --dry-run
+uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow_resnet.json --dry-run
 uv run python tools/tournament.py --variant fow --dry-run
 uv run deepnash-stockfish-eval -c CHECKPOINT --mq-opponent attacker stockfish
 ```
+
+Two [campaigns](training.md#campaigns) are prepared:
+
+| Sweep | Runs | Question |
+|---|---|---|
+| `sweep_fow_resnet.json` | 10 | Do the ResNet findings from RBC hold here? η 0.5 or 0.2; 8, 16 or 32 frames |
+| `sweep_fow_lstm.json` | 8 | LSTM and xLSTM, each with two learning rates |
 
 Checkpoints know which game they were trained on. The two games have separate
 ladders, and a checkpoint is refused on the wrong one.
