@@ -82,8 +82,14 @@ far.
 ```sh
 uv run python scripts/train_campaign.py --write-template my-sweep.json
 uv run python scripts/train_campaign.py --sweep my-sweep.json --dry-run
+uv run python scripts/preflight.py --sweep my-sweep.json
 uv run python scripts/train_campaign.py --sweep my-sweep.json
 ```
+
+`preflight.py` finds errors before a long campaign does. Run it on the computer that
+will train. It takes every distinct configuration through training, continuing, the
+largest possible batch and a small tournament, and estimates disk space and time. It
+writes only to a temporary folder.
 
 ```json
 {
