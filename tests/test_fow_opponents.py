@@ -76,3 +76,17 @@ def test_misty_agrees_on_visibility():
         theirs = fow_chess.visible_squares(game.board, game.turn)
         assert int(theirs) == obs.now.mask
         game.push(rng.choice(game.legal_moves()))
+
+
+@needs_engine
+@pytest.mark.parametrize("misty_white", [True, False])
+def test_misty_plays_a_whole_game(misty_white):
+    pytest.importorskip("fow_chess")
+    pytest.importorskip("fow_rust")
+    from deepnash_rbc.fow.misty import MistyPlayer
+
+    random.seed(0)
+    misty, other = MistyPlayer(seconds_per_move=0.1), RandomPlayer()
+    game = play_fow_game(*((misty, other) if misty_white else (other, misty)),
+                         max_turns=100)
+    assert game.winner == misty_white
