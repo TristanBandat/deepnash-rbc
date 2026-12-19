@@ -47,8 +47,15 @@ from .analysis.engine import StockfishAnalyst, resolve_engine_path
 from .analysis.ladder import make_ladder_opponent
 from .analysis.move_quality import Aggregate, aggregate, analyze_game, merge
 from .agent import RNaDPlayer
+from .config import TrainConfig
 from .eval import _make_opponent
+from .fow.opponents import FOW_BASELINES, StockfishPlayer, make_fow_opponent
+from .fow.play import play_fow_game
+from .fow.player import FowPlayer
 from .play_session import load_net
+
+
+RBC_OPPONENTS = ("random", "attacker", "trout", "mht", "strangefish2")
 
 
 def _default_workers() -> int:
@@ -81,7 +88,8 @@ def _worker_init(checkpoint: str, device: str, analyst_kwargs: Optional[dict]) -
     _ensure_stockfish()
     dev = torch.device(device)
     net, enc = load_net(checkpoint, dev)
-    _WORKER.update(net=net, device=dev, history=enc.history, analyst=None)
+    _WORKER.update(net=net, device=dev, history=enc.history, variant=enc.variant,
+                   analyst=None)
     if analyst_kwargs is not None:
         analyst = StockfishAnalyst(resolve_engine_path(), **analyst_kwargs)
         analyst.__enter__()
@@ -96,20 +104,33 @@ def _pool(args, analyst_kwargs: Optional[dict]):
                     initargs=(args.checkpoint, args.device, analyst_kwargs))
 
 
+def _play(opponent, agent_is_white: bool, seconds: float, belief: bool = False):
+    """One game of the worker's net -> (winner, history, belief FENs or None)."""
+    fow = _WORKER["variant"] == "fow"
+    extra = {} if fow else {"track_belief": belief}
+    agent = (FowPlayer if fow else RNaDPlayer)(
+        _WORKER["net"], _WORKER["device"], history=_WORKER["history"],
+        sample=False, **extra)
+    white, black = (agent, opponent) if agent_is_white else (opponent, agent)
+    if fow:  # untimed; the finished game doubles as its history
+        game = play_fow_game(white, black, max_turns=TrainConfig().fow_max_turns)
+        return game.winner, game, None
+    winner, _reason, hist = play_local_game(
+        white, black, game=LocalGame(seconds_per_player=seconds))
+    return winner, hist, list(agent.belief_fens) if belief else None
+
+
 def _ladder_game(task):
     """Worker: play one ladder game vs trout@level -> (level, status, payload)."""
     level, g, seconds = task
     try:
-        opponent = make_ladder_opponent(level)
+        opponent = (StockfishPlayer(skill_level=level) if _WORKER["variant"] == "fow"
+                    else make_ladder_opponent(level))
     except Exception as e:
         return (level, "build_error", f"{type(e).__name__}: {e}")
-    agent = RNaDPlayer(_WORKER["net"], _WORKER["device"],
-                       history=_WORKER["history"], sample=False)
     agent_is_white = (g % 2 == 0)
-    white, black = (agent, opponent) if agent_is_white else (opponent, agent)
-    game = LocalGame(seconds_per_player=seconds)
     try:
-        winner, _reason, _hist = play_local_game(white, black, game=game)
+        winner, _hist, _fens = _play(opponent, agent_is_white, seconds)
     except Exception as e:
         return (level, "game_error", f"{type(e).__name__}: {e}")
     color = chess.WHITE if agent_is_white else chess.BLACK
@@ -122,22 +143,19 @@ def _mq_game(task):
     analyst -> (opp_name, status, payload). On success payload is (color, outcome, Aggregate)."""
     opp_name, g, seconds, belief = task
     try:
-        opponent = _make_opponent(opp_name)
+        make = make_fow_opponent if _WORKER["variant"] == "fow" else _make_opponent
+        opponent = make(opp_name)
     except Exception as e:
         return (opp_name, "build_error", f"{type(e).__name__}: {e}")
-    agent = RNaDPlayer(_WORKER["net"], _WORKER["device"],
-                       history=_WORKER["history"], sample=False, track_belief=True)
     agent_is_white = (g % 2 == 0)
-    white, black = (agent, opponent) if agent_is_white else (opponent, agent)
-    game = LocalGame(seconds_per_player=seconds)
     try:
-        winner, _reason, hist = play_local_game(white, black, game=game)
+        winner, hist, belief_fens = _play(opponent, agent_is_white, seconds, belief)
     except Exception as e:
         return (opp_name, "game_error", f"{type(e).__name__}: {e}")
     color = chess.WHITE if agent_is_white else chess.BLACK
     outcome = "draw" if winner is None else ("win" if winner == color else "loss")
     records = analyze_game(hist, color, _WORKER["analyst"],
-                           belief_fens=list(agent.belief_fens) if belief else None)
+                           belief_fens=belief_fens)
     return (opp_name, "ok", (color, outcome, aggregate(records)))
 
 
@@ -251,11 +269,12 @@ def build_parser() -> argparse.ArgumentParser:
     # move-quality
     p.add_argument("--mq-games", type=int, default=None,
                    help="override --num-games for the move-quality report (0 to skip)")
-    p.add_argument("--mq-opponent", nargs="+", default=["trout", "mht"], metavar="NAME",
-                   choices=["random", "attacker", "trout", "mht", "strangefish2"],
+    p.add_argument("--mq-opponent", nargs="+", default=None, metavar="NAME",
+                   choices=sorted({*RBC_OPPONENTS, *FOW_BASELINES}),
                    help="one or more opponents for the move-quality report; each is played "
                         "for --num-games games and gets its own win/draw/loss + ACPL section "
-                        "(default 'trout mht'; mht and strangefish2 are strong, slow, and "
+                        "(default 'trout mht', for Fog of War 'attacker stockfish'; "
+                        "mht and strangefish2 are strong, slow, and "
                         "print their own progress output -- strangefish2 is opt-in as it is "
                         "especially slow)")
     p.add_argument("--depth", type=int, default=12, help="Stockfish analysis depth")
@@ -308,7 +327,14 @@ def main() -> None:
     _net, enc = load_net(args.checkpoint, torch.device("cpu"))
     del _net
     args.history = enc.history  # trust the checkpoint's own history depth
-    print(f"Loaded {args.checkpoint} (history={args.history}); engine={engine_path}; "
+    fow = enc.variant == "fow"
+    if args.mq_opponent is None:
+        args.mq_opponent = ["attacker", "stockfish"] if fow else ["trout", "mht"]
+    wrong = set(args.mq_opponent) - set(FOW_BASELINES if fow else RBC_OPPONENTS)
+    if wrong:
+        raise SystemExit(f"{sorted(wrong)} cannot play {enc.variant}")
+    print(f"Loaded {args.checkpoint} (variant={enc.variant}, "
+          f"history={args.history}); engine={engine_path}; "
           f"device={args.device}; workers={args.workers}")
 
     report: Dict = {"checkpoint": args.checkpoint, "engine": engine_path}
@@ -319,7 +345,7 @@ def main() -> None:
         _print_move_quality(mq)
 
     if args.ladder and args.ladder_levels:
-        print("\n=== Strength ladder (win-rate vs TroutBot @ Skill Level) ===")
+        print("\n=== Strength ladder (win-rate vs Stockfish @ Skill Level) ===")
         report["ladder"] = run_ladder(args)
 
     if args.json:
