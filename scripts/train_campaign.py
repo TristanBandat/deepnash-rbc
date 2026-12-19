@@ -91,6 +91,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 from deepnash_rbc.checkpoints import (
+    checkpoint_variant,
     existing_versions,
     find_latest_checkpoint,
     next_free_version,
@@ -409,24 +410,29 @@ def _checkpoint_path(name: str) -> Path:
 
 def tournament_and_prune(version: str, tcfg: dict) -> None:
     T = _tournament_mod()
-    out = ROOT / tcfg.get("out", "results/tournament.jsonl")
     new_pts = sorted((CHECKPOINTS / f"v{version}").glob("*.pt"))
     if not new_pts:
         print(f"[campaign] v{version}: no checkpoints found, skipping tournament")
         return
+    # each variant has its own ladder; never rate one game's runs on another's
+    variant = checkpoint_variant(new_pts[0])
+    out = ROOT / tcfg.get("out", T.DEFAULT_OUT[variant])
+    if out in {ROOT / p for v, p in T.DEFAULT_OUT.items() if v != variant}:
+        sys.exit(f"[campaign] tournament.out {out.name} is not the {variant} ladder")
 
     rows = []
     if out.exists():
         rows = [json.loads(l) for l in out.read_text().splitlines() if l.strip()]
 
-    players = [str(p) for p in new_pts] + list(tcfg.get("baselines",
-                                               ["random", "trout", "mht"]))
+    players = [str(p) for p in new_pts] + list(
+        tcfg.get("baselines", T.DEFAULT_BASELINES[variant]))
     elo = _elo_on_disk(rows, T)
     incumbents = [n for n in sorted(elo, key=lambda n: -elo[n])
                   if n not in T.BASELINES][: int(tcfg.get("incumbents", 5))]
     players += [str(_checkpoint_path(n)) for n in incumbents]
 
     cmd = ["uv", "run", "python", "tools/tournament.py", *players,
+           "--variant", variant,
            "--pair-games", str(tcfg.get("pair_games", 8)),
            "--workers", str(tcfg.get("workers", 8)),
            "--threshold", str(tcfg.get("threshold", 0.05)),

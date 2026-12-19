@@ -54,6 +54,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Iterable, Iterator, Optional, Sequence
 
+from ..checkpoints import checkpoint_variant
 from .elo import AnchoredFit, anchored_elo, bradley_terry, delta_se, score_to_elo, wilson_ci
 
 BASELINES = ("random", "attacker", "trout", "mht", "strangefish2")
@@ -141,7 +142,7 @@ def anchor_arm(name: str, checkpoints: dict[str, str],
 
 # ------------------------------------------------------------- discovery/IO
 def discover_checkpoints(root: str | os.PathLike) -> dict[str, str]:
-    """Every ``checkpoints/v*/deepnash_async_v*_*.pt`` as ``{v<ver>_<step>: path}``,
+    """Every RBC ``checkpoints/v*/deepnash_async_v*_*.pt`` as ``{v<ver>_<step>: path}``,
     ordered by (version, step).
 
     Paths are fully resolved: an ``Arm``'s identity includes its spec string, so
@@ -154,6 +155,8 @@ def discover_checkpoints(root: str | os.PathLike) -> dict[str, str]:
         m = _CKPT_RE.search(p.name)
         if not m:
             continue
+        if checkpoint_variant(p) != "rbc":
+            continue  # this arena plays RBC only
         ver, step = m.group(1), int(m.group(2))
         found.append(((*(int(x) for x in ver.split(".")), step),
                       f"v{ver}_{step}", str(p.resolve())))
