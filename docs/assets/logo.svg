@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+<title>DeepNash for RBC: a pawn in a 3x3 sense window</title>
+<rect x="2" y="2" width="60" height="60" rx="10" fill="#3949ab"/>
+<g fill="#7986cb"><rect x="8" y="8" width="16" height="16"/><rect x="40" y="8" width="16" height="16"/><rect x="24" y="24" width="16" height="16"/><rect x="8" y="40" width="16" height="16"/><rect x="40" y="40" width="16" height="16"/></g>
+<g fill="#fff"><circle cx="32" cy="20" r="8"/><path d="M25 28h14v4h-3c0 7 3 11 7 15H21c4-4 7-8 7-15h-3z"/><rect x="18" y="48" width="28" height="6" rx="2"/></g>
+</svg>

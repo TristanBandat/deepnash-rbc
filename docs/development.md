@@ -1,0 +1,69 @@
+# Development
+
+```sh
+uv run pytest            # all tests, a few seconds
+uv run deepnash-smoke    # the whole chain on the CPU
+```
+
+Tests for misty are skipped unless [it is installed](fog-of-war.md#misty).
+
+## Where things are
+
+| Path | Contents |
+|---|---|
+| `src/deepnash_rbc/` | The package |
+| `encoding/` in it | Observations and moves as numbers |
+| `rnad/` in it | The learning method |
+| `fow/` in it | Fog of War: rules, observations, player, opponents |
+| `analysis/` in it | Stockfish grading, Elo, game archives |
+| `scripts/` | Campaigns and the connection to the RBC server |
+| `tools/` | Tournament, measurements, Stockfish |
+| `sweeps/` | Campaign files |
+| `notebooks/` | Interactive analysis |
+| `checkpoints/` | One folder for each run |
+| `results/` | Tournament games and reports |
+| `third_party/` | StrangeFish2 |
+| `docs/` | This website |
+
+[How it works](how-it-works.md) names the files behind each part of the method.
+
+## Notebooks
+
+They are [marimo](https://marimo.io) notebooks:
+
+```sh
+uv run --group notebooks marimo edit notebooks/tournament_elo.py
+```
+
+| Notebook | Shows |
+|---|---|
+| `tournament_elo.py` | How the rating develops during each run |
+| `policy_eval.py` | Drawing actions at random against always taking the best |
+| `sense_behavior.py` | Where a model looks, and when |
+| `rbc_games_explore.py` | The bot's games on the RBC server |
+| `rbc_stats.py` | Statistics over all games on the RBC server |
+
+`metrics_to_tensorboard.py` in the same folder converts a run's metrics for
+TensorBoard. `metrics_explore.py` and `clean_legacy_metrics.py` are for metrics files
+from before v0.3.0.
+
+## This website
+
+It is made from `docs/` with [Zensical](https://zensical.org), and updates itself when
+a change reaches `main`. To preview it:
+
+```sh
+uvx zensical serve
+```
+
+The diagrams come from `docs/diagrams/`, made with [draw.io](https://www.drawio.com).
+After changing one that the website shows, export it again:
+
+```sh
+drawio --export --format svg --theme light --embed-svg-fonts false --optimize-svg \
+    --border 10 --output docs/assets/03-rnad-learner-step.svg \
+    docs/diagrams/03-rnad-learner-step.drawio
+```
+
+Diagrams 01 and 02 are older than the shared memory for weights: they still show one
+queue per actor.
