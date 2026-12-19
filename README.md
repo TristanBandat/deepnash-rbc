@@ -43,6 +43,7 @@
         <li><a href="#training">Training</a></li>
         <li><a href="#sweeps-and-campaigns">Sweeps and campaigns</a></li>
         <li><a href="#evaluation">Evaluation</a></li>
+        <li><a href="#fog-of-war-chess">Fog of War chess</a></li>
         <li><a href="#playing-against-a-checkpoint">Playing against a checkpoint</a></li>
         <li><a href="#playing-on-the-official-ladder">Playing on the official ladder</a></li>
       </ul>
@@ -136,6 +137,9 @@ uv run deepnash-train-async \
     --async-actors 16 --device cuda
 ```
 
+Mixed precision (bf16) is on by default and suits recent GPUs. Cards without native
+bf16, such as the RTX 20 series, train about 10x faster with `--no-amp`.
+
 Sequence models replace the stacked observation window with a learned memory
 over the whole game and ignore `--history`:
 
@@ -203,6 +207,29 @@ uv run deepnash-stockfish-eval \
 
 The observation history is read from the checkpoint itself. Add `--ladder` for a
 win-rate curve against TroutBot at a sweep of Stockfish skill levels.
+
+### Fog of War chess
+
+The same agent can be trained on Chess.com's Fog of War variant: you see only
+your own squares and those your pieces can move to, there is no check, and
+capturing the king wins. Automatic draws (threefold repetition, 50 moves) and the
+loss for a side without a move follow the [Obscuro paper](https://arxiv.org/abs/2506.01242),
+since Chess.com's own pages do not state them; both are constants in
+`src/deepnash_rbc/fow/rules.py`.
+
+```sh
+uv run deepnash-train-async --variant fow --arch gru
+uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow.json --dry-run
+uv run python tools/tournament.py --variant fow --dry-run
+uv run deepnash-stockfish-eval -c <fow checkpoint> --mq-opponent attacker stockfish
+```
+
+Fog of War has its own ladder, `results/tournament_fow.jsonl`. Its baselines are
+`random`, `attacker`, `stockfish` (plays on a guessed board) and `misty`.
+
+`misty` is [misty-chess](https://github.com/brianhliou/misty), a search engine
+that needs its Rust extension and is not installed by default. It is licensed
+under GPL-3.0, unlike this repository (MIT).
 
 ### Playing against a checkpoint
 
