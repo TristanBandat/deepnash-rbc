@@ -16,6 +16,7 @@ nav = [
   { "Playing" = "playing.md" },
   { "Fog of War" = "fog-of-war.md" },
   { "How it works" = "how-it-works.md" },
+  { "Algorithm in detail" = "algorithm.md" },
   { "Results" = "results.md" },
   { "Configuration" = "configuration.md" },
   { "Development" = "development.md" },
