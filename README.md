@@ -228,8 +228,14 @@ Fog of War has its own ladder, `results/tournament_fow.jsonl`. Its baselines are
 `random`, `attacker`, `stockfish` (plays on a guessed board) and `misty`.
 
 `misty` is [misty-chess](https://github.com/brianhliou/misty), a search engine
-that needs its Rust extension and is not installed by default. It is licensed
-under GPL-3.0, unlike this repository (MIT).
+that is not installed by default. It is licensed under GPL-3.0, unlike this
+repository (MIT). Installing it compiles its Rust extension, so it needs `cargo`:
+
+```sh
+uv sync --all-extras --group fow-bench
+uv run --group fow-bench python tools/tournament.py --variant fow \
+    random attacker stockfish misty --pair-games 8
+```
 
 ### Playing against a checkpoint
 
