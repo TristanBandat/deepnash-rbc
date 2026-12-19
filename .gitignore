@@ -7,8 +7,9 @@ __pycache__/
 # TensorBoard runs (regenerate from metrics JSONL via notebooks/metrics_to_tensorboard.py)
 runs/
 
-# env should be synced over toml file, not lock file
 **/*.lock
+# the project lock file pins the environment, so it is tracked
+!uv.lock
 **/*.jsonl
 **/*.pt
 **/*.zip
