@@ -6,6 +6,8 @@ actions that no opponent can exploit. Plain self-play tends to run in circles
 instead, like a player going from rock to paper to scissors. DeepNash's answer is
 **R-NaD** (Regularized Nash Dynamics), and this project applies it to RBC.
 
+This page gives the idea; [the algorithm in detail](algorithm.md) has every formula.
+
 ## The big picture
 
 ```mermaid

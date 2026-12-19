@@ -126,6 +126,7 @@ By default, training pauses on weekdays from 6:00 to 19:00. Set
 - [Playing](docs/playing.md) in the browser and on the RBC server
 - [Fog of War](docs/fog-of-war.md): rules, observations, opponents
 - [How it works](docs/how-it-works.md): the method, step by step
+- [The algorithm in detail](docs/algorithm.md): all formulas, and where they are in the code
 - [Results](docs/results.md)
 - [Configuration](docs/configuration.md): all important settings
 - [Development](docs/development.md): tests, notebooks, this website
