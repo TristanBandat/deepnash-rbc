@@ -1,0 +1,76 @@
+# Fog of War
+
+The same agent can be trained on Fog of War chess, as played on Chess.com. This part
+is new: it has been tested from training to rating, but no full run has been done
+yet, so there are no results.
+
+```sh
+uv run deepnash-train-async --variant fow --arch gru
+uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow.json --dry-run
+uv run python tools/tournament.py --variant fow --dry-run
+uv run deepnash-stockfish-eval -c CHECKPOINT --mq-opponent attacker stockfish
+```
+
+Checkpoints know which game they were trained on. The two games have separate
+ladders, and a checkpoint is refused on the wrong one.
+
+## Rules
+
+- You see your own squares and every square your pieces can move to.
+- A piece that blocks your pawn stays hidden. You only notice that the pawn can't
+  move.
+- If you can capture en passant, you see the pawn for that turn.
+- There is no check. You may leave your king in danger, and castle out of, through
+  and into it.
+- Capturing the king wins.
+
+Chess.com's pages do not cover two cases. They follow the
+[Obscuro paper](https://arxiv.org/abs/2506.01242), and are constants in
+`src/deepnash_rbc/fow/rules.py`:
+
+- The third repetition of a position, and 50 moves without a capture or pawn move,
+  are draws at once. Bare kings play on.
+- A player who has no move loses.
+
+In training, a game also ends as a draw after 300 moves per player
+(`train.fow_max_turns`).
+
+## What the network sees
+
+One frame per turn, of 28 planes of 8×8:
+
+| Planes | Contents |
+|---|---|
+| 0–5 | Own pieces, by type |
+| 6–11, 12 | Enemy pieces visible now; all squares visible now |
+| 13–18, 19 | The same right after our last move |
+| 20, 21 | Where we just lost a piece; where we captured one |
+| 22, 23 | Our last move, from and to |
+| 24 | En passant square, if we can capture there |
+| 25, 26 | Our castling rights |
+| 27 | Our color |
+
+Both views are needed: a piece seen right after our move may be hidden again when it
+is our turn. Players are handed only these observations, never the board.
+
+## Opponents
+
+| Bot | What it does |
+|---|---|
+| `random` | Random moves |
+| `attacker` | Takes a visible king, else the most valuable visible piece |
+| `stockfish` | Plays Stockfish's move on one guessed board: what it sees, and the rest where it was last seen |
+| `misty` | Searches over the possible positions |
+
+### misty
+
+[misty](https://github.com/brianhliou/misty) is a separate program modelled on
+Obscuro. It is the strongest opponent here, and optional: installing it compiles its
+Rust part, so it needs `cargo`. Its license is GPL-3.0, unlike the MIT license of this
+repository.
+
+```sh
+uv sync --all-extras --group fow-bench
+uv run --group fow-bench python tools/tournament.py --variant fow \
+    random attacker stockfish misty --pair-games 8
+```

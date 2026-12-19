@@ -1,0 +1,51 @@
+# The website. See https://zensical.org/docs/
+
+[project]
+site_name = "DeepNash for RBC"
+site_description = "Model-free self-play agents for Reconnaissance Blind Chess and Fog of War chess"
+site_author = "Tristan Bandat"
+site_url = "https://TristanBandat.github.io/deepnash-rbc/"
+repo_url = "https://github.com/TristanBandat/deepnash-rbc"
+repo_name = "deepnash-rbc"
+copyright = "Copyright &copy; 2026 Tristan Bandat, MIT License"
+nav = [
+  { "Home" = "index.md" },
+  { "Installation" = "install.md" },
+  { "Training" = "training.md" },
+  { "Evaluation" = "evaluation.md" },
+  { "Playing" = "playing.md" },
+  { "Fog of War" = "fog-of-war.md" },
+  { "How it works" = "how-it-works.md" },
+  { "Results" = "results.md" },
+  { "Configuration" = "configuration.md" },
+  { "Development" = "development.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.top",
+  "search.highlight",
+]
+logo = "assets/logo.svg"
+favicon = "assets/logo.svg"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"

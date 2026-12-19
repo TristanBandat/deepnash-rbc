@@ -43,6 +43,9 @@ from reconchess.bots.random_bot import RandomBot
 
 from .agent import RNaDPlayer
 from .config import Config
+from .fow.opponents import make_fow_opponent
+from .fow.play import play_fow_game
+from .fow.player import FowPlayer
 from .network import DeepNashNet
 
 
@@ -137,7 +140,7 @@ def _make_mht():
 
 
 # Opponents that need a Stockfish binary; skipped in evaluate() when none is found.
-ENGINE_OPPONENTS = ("trout", "mht", "strangefish2")
+ENGINE_OPPONENTS = ("trout", "mht", "strangefish2", "stockfish", "misty")
 
 
 def _third_party_path(name: str) -> str:
@@ -210,6 +213,21 @@ def _make_opponent(name: str):
     raise ValueError(f"unknown opponent: {name}")
 
 
+def _play_eval_game(net, device, cfg: Config, opponent, agent_is_white: bool):
+    """One game of the current net against ``opponent`` -> (winner, plies)."""
+    history, sample = cfg.encoding.history, cfg.train.eval_sample
+    if cfg.encoding.variant == "fow":
+        agent = FowPlayer(net, device, history=history, sample=sample)
+        white, black = (agent, opponent) if agent_is_white else (opponent, agent)
+        game = play_fow_game(white, black, max_turns=cfg.train.fow_max_turns)
+        return game.winner, game.num_turns()
+    agent = RNaDPlayer(net, device, history=history, sample=sample)
+    white, black = (agent, opponent) if agent_is_white else (opponent, agent)
+    game = LocalGame(seconds_per_player=cfg.train.seconds_per_player)
+    winner, _reason, hist = play_local_game(white, black, game=game)
+    return winner, _num_moves(hist)
+
+
 def evaluate(
     net: DeepNashNet,
     device: torch.device,
@@ -222,7 +240,7 @@ def evaluate(
     if any(o in ENGINE_OPPONENTS for o in opponents) and not _ensure_stockfish():
         opponents = [o for o in opponents if o not in ENGINE_OPPONENTS]  # skip if no engine
     n = games_per_opponent or cfg.train.eval_games
-    history = cfg.encoding.history
+    make = make_fow_opponent if cfg.encoding.variant == "fow" else _make_opponent
 
     results: Dict[str, float] = {}
     for opp_name in opponents:
@@ -230,22 +248,19 @@ def evaluate(
         total_plies = 0
         played = 0
         for g in range(n):
-            agent = RNaDPlayer(net, device, history=history, sample=cfg.train.eval_sample)
             try:
-                opponent = _make_opponent(opp_name)
+                opponent = make(opp_name)
             except Exception as e:
                 print(f"[eval] cannot build opponent {opp_name}: {e}")
                 break
             agent_is_white = (g % 2 == 0)  # alternate colors
-            white, black = (agent, opponent) if agent_is_white else (opponent, agent)
-            game = LocalGame(seconds_per_player=cfg.train.seconds_per_player)
             try:
-                winner, _reason, hist = play_local_game(white, black, game=game)
+                winner, plies = _play_eval_game(net, device, cfg, opponent, agent_is_white)
             except Exception as e:
                 print(f"[eval] game vs {opp_name} aborted: {type(e).__name__}: {e}")
                 continue
             played += 1
-            total_plies += _num_moves(hist)
+            total_plies += plies
             agent_color = chess.WHITE if agent_is_white else chess.BLACK
             if winner is None:
                 draws += 1

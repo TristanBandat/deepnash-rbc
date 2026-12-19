@@ -52,7 +52,7 @@ from .checkpoints import (
     version_dir,
 )
 from .cli import config_from_args
-from .config import Config
+from .config import Config, apply_variant
 from .eval import evaluate
 from .infer import InferenceBatcher, play_games_forever, resolve_batch_size
 from .metrics import MetricsLogger, resume_metrics
@@ -212,7 +212,7 @@ class BatchPrefetcher:
 
 # -- learner (main process) --------------------------------------------------
 def run_async(cfg: Config | None = None) -> None:
-    cfg = cfg or Config()
+    cfg = apply_variant(cfg or Config())
     torch.manual_seed(cfg.train.seed)
     device = resolve_device(cfg.train.device)
     ctx = mp.get_context("spawn")

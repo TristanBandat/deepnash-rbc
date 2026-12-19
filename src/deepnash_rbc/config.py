@@ -11,6 +11,10 @@ from dataclasses import dataclass, field
 
 from .encoding.observation import FRAME_CHANNELS
 from .encoding.moves import MOVE_ACTIONS, SENSE_ACTIONS
+from .fow.encoding import FOW_FRAME_CHANNELS
+
+# game variant -> planes per observation frame
+VARIANTS = {"rbc": FRAME_CHANNELS, "fow": FOW_FRAME_CHANNELS}
 
 
 @dataclass
@@ -18,7 +22,8 @@ class EncodingConfig:
     history: int = (
         128  # number of past observation frames stacked into the input tensor
     )
-    frame_channels: int = FRAME_CHANNELS
+    frame_channels: int = FRAME_CHANNELS  # follows variant, see apply_variant
+    variant: str = "rbc"  # rbc | fow (Fog of War chess)
 
     @property
     def in_channels(self) -> int:
@@ -142,6 +147,9 @@ class TrainConfig:
     selfplay_sample: bool = True
     device: str = "cuda"  # falls back to cpu automatically if unavailable
     seconds_per_player: float = 900.0
+    # Fog of War only: moves per player before a game is a draw. One move is one
+    # decision step, so this must not exceed network.max_seq (prefix archs).
+    fow_max_turns: int = 300
     checkpoint_every: int = 10_000
     checkpoint_dir: str = "checkpoints"
     seed: int = 0
@@ -227,6 +235,26 @@ class Config:
     network: NetworkConfig = field(default_factory=NetworkConfig)
     rnad: RNaDConfig = field(default_factory=RNaDConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
+
+
+def apply_variant(cfg: Config) -> Config:
+    """Make the fields that depend on ``encoding.variant`` consistent with it.
+
+    Called once overrides are in place, before a net or an actor is built."""
+    variant = cfg.encoding.variant
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown encoding.variant {variant!r} "
+                         f"(expected one of: {', '.join(VARIANTS)})")
+    cfg.encoding.frame_channels = VARIANTS[variant]
+    if variant == "fow":
+        if cfg.train.eval_opponents == TrainConfig().eval_opponents:
+            cfg.train.eval_opponents = ("random", "attacker", "stockfish")
+        if (cfg.network.arch in ("transformer", "xlstm")
+                and cfg.train.fow_max_turns > cfg.network.max_seq):
+            raise ValueError(
+                f"train.fow_max_turns ({cfg.train.fow_max_turns}) exceeds "
+                f"network.max_seq ({cfg.network.max_seq})")
+    return cfg
 
 
 def config_from_dict(data: dict) -> Config:

@@ -26,25 +26,81 @@ from .encoding.observation import ObservationEncoder
 from .replay import MOVE, SENSE, Step, Trajectory
 
 
-class RNaDPlayer(Player):
-    def __init__(self, net, device: torch.device, history: int = 8, sample: bool = True,
-                 track_belief: bool = False, sample_threshold: float = 0.0):
+class PolicyMixin:
+    """Queries the network, samples legal actions and records Steps. Shared by the
+    players of every game variant; ``self.encoder`` supplies the frames."""
+
+    def _init_policy(self, net, device: torch.device, encoder, sample: bool,
+                     sample_threshold: float) -> None:
         self.net = net
         self.device = device
-        self.encoder = ObservationEncoder(history=history)
+        self.encoder = encoder
         self.sample = sample
         # deployment-time truncated sampling (DeepNash-style): drop actions with
         # probability < sample_threshold and renormalize, so play stays mixed but
         # the low-probability blunder tail is never sampled. 0.0 = raw policy,
         # which is what training/self-play must use.
         self.sample_threshold = sample_threshold
-        self.trajectory = Trajectory()
-        self.color = chess.WHITE
-        self._last_requested: Optional[chess.Move] = None
         # temporal archs (TemporalNet) carry a recurrent/attention state across the
         # game instead of stacking history; None for the channel-stacked ResNet.
         self._is_temporal = bool(getattr(net, "is_temporal", False))
+        self._reset_policy()
+
+    def _reset_policy(self) -> None:
         self._state = None
+        self.trajectory = Trajectory()
+
+    def _forward(self):
+        if self._is_temporal:
+            # one frame per decision step; carry the streaming state.
+            x = torch.from_numpy(self.encoder.frame()).unsqueeze(0).to(self.device)
+            with torch.no_grad():
+                value, sense, move, self._state = self.net.step(x, self._state)
+            return value, sense, move
+        x = torch.from_numpy(self.encoder.tensor()).unsqueeze(0).to(self.device)
+        with torch.no_grad():
+            return self.net(x)
+
+    def _sample_from(self, logits: torch.Tensor, legal: np.ndarray) -> Tuple[int, float]:
+        logits = logits.squeeze(0).float().cpu()
+        mask = torch.full_like(logits, float("-inf"))
+        idx = torch.from_numpy(legal)
+        mask[idx] = logits[idx]
+        logp_all = torch.log_softmax(mask, dim=0)
+        if self.sample:
+            probs = logp_all.exp()
+            if self.sample_threshold > 0.0:
+                keep = probs >= self.sample_threshold
+                if keep.any():  # else: policy flatter than threshold, sample raw
+                    probs = torch.where(keep, probs, torch.zeros_like(probs))
+                    probs = probs / probs.sum()
+                    logp_all = probs.log()
+            action = int(torch.multinomial(probs, 1).item())
+        else:
+            action = int(torch.argmax(logp_all).item())
+        return action, float(logp_all[action].item())
+
+    def _record(self, head: int, legal: np.ndarray, action: int, logp: float):
+        # planes are all binary -> store as uint8; only the in-progress frame is
+        # stored per step (the committed history is deduplicated on the
+        # trajectory and the stack rebuilt learner-side, see replay.py)
+        self.trajectory.add(Step(
+            obs=self.encoder.frame().astype(np.uint8),
+            head=head,
+            legal=legal,
+            action=action,
+            behavior_logprob=logp,
+            turn=len(self.trajectory.frames),
+        ))
+
+
+class RNaDPlayer(PolicyMixin, Player):
+    def __init__(self, net, device: torch.device, history: int = 8, sample: bool = True,
+                 track_belief: bool = False, sample_threshold: float = 0.0):
+        self._init_policy(net, device, ObservationEncoder(history=history), sample,
+                          sample_threshold)
+        self.color = chess.WHITE
+        self._last_requested: Optional[chess.Move] = None
         # Optional, off by default (zero cost to training/self-play): maintain a
         # constructed naive belief board for offline Stockfish cost-of-info
         # analysis. belief_fens[i] is the believed position at the i-th move
@@ -60,8 +116,7 @@ class RNaDPlayer(Player):
     def handle_game_start(self, color: bool, board: chess.Board, opponent_name: str):
         self.color = color
         self.encoder.reset(color)
-        self._state = None
-        self.trajectory = Trajectory()
+        self._reset_policy()
         if self.belief is not None:
             self.belief.reset(color)
             self.belief_fens = []
@@ -121,47 +176,3 @@ class RNaDPlayer(Player):
             self.trajectory.z = 0.0
         else:
             self.trajectory.z = 1.0 if winner_color == self.color else -1.0
-
-    # -- internals -----------------------------------------------------------
-    def _forward(self):
-        if self._is_temporal:
-            # one 19-channel frame per decision step; carry the streaming state.
-            x = torch.from_numpy(self.encoder.frame()).unsqueeze(0).to(self.device)
-            with torch.no_grad():
-                value, sense, move, self._state = self.net.step(x, self._state)
-            return value, sense, move
-        x = torch.from_numpy(self.encoder.tensor()).unsqueeze(0).to(self.device)
-        with torch.no_grad():
-            return self.net(x)
-
-    def _sample_from(self, logits: torch.Tensor, legal: np.ndarray) -> Tuple[int, float]:
-        logits = logits.squeeze(0).float().cpu()
-        mask = torch.full_like(logits, float("-inf"))
-        idx = torch.from_numpy(legal)
-        mask[idx] = logits[idx]
-        logp_all = torch.log_softmax(mask, dim=0)
-        if self.sample:
-            probs = logp_all.exp()
-            if self.sample_threshold > 0.0:
-                keep = probs >= self.sample_threshold
-                if keep.any():  # else: policy flatter than threshold, sample raw
-                    probs = torch.where(keep, probs, torch.zeros_like(probs))
-                    probs = probs / probs.sum()
-                    logp_all = probs.log()
-            action = int(torch.multinomial(probs, 1).item())
-        else:
-            action = int(torch.argmax(logp_all).item())
-        return action, float(logp_all[action].item())
-
-    def _record(self, head: int, legal: np.ndarray, action: int, logp: float):
-        # planes are all binary -> store as uint8; only the in-progress frame is
-        # stored per step (the committed history is deduplicated on the
-        # trajectory and the stack rebuilt learner-side, see replay.py)
-        self.trajectory.add(Step(
-            obs=self.encoder.frame().astype(np.uint8),
-            head=head,
-            legal=legal,
-            action=action,
-            behavior_logprob=logp,
-            turn=len(self.trajectory.frames),
-        ))

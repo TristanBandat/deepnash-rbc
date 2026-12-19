@@ -151,6 +151,17 @@ def read_version_config(
         return json.load(f)
 
 
+def checkpoint_variant(path: str | os.PathLike) -> str:
+    """Game variant of a checkpoint, read from the config.json beside it.
+
+    Runs pinned before variants existed (or without a manifest) are RBC."""
+    manifest = os.path.join(os.path.dirname(os.fspath(path)), "config.json")
+    if not os.path.exists(manifest):
+        return "rbc"
+    with open(manifest) as f:
+        return json.load(f).get("encoding", {}).get("variant", "rbc")
+
+
 def ensure_version_config(
     checkpoint_dir: str, cfg: "Config", version: Optional[str] = None
 ) -> str:

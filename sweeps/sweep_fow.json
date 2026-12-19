@@ -1,0 +1,86 @@
+{
+  "_comment": "First Fog of War runs. Each architecture uses the recipe of a strong RBC run: ResNet from v0.14.0, GRU from v0.41.0 (hence the different lr, so this compares recipes, not architectures alone). Two seeds each, because identical RBC configs have differed by up to ~140 Elo. Seed 0 of both runs first, so stopping early still leaves one of each.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 16,
+    "network.arch": "resnet",
+    "network.channels": 128,
+    "network.blocks": 6,
+    "network.enc_blocks": 4,
+    "network.value_hidden": 128,
+    "network.mixer_dim": 128,
+    "network.mixer_layers": 2,
+    "network.max_seq": 512,
+    "network.nhead": 4,
+    "rnad.eta": 0.5,
+    "rnad.lr": 5e-05,
+    "rnad.lr_schedule": "constant",
+    "rnad.iteration_steps": 1000,
+    "rnad.neurd_clip": 2.5,
+    "rnad.full_action_neurd": true,
+    "rnad.gamma": 1.0,
+    "rnad.rho_clip": 1.0,
+    "rnad.c_clip": 1.0,
+    "rnad.value_coef": 1.0,
+    "rnad.grad_clip": 10.0,
+    "rnad.amp": true,
+    "train.total_iters": 80000,
+    "train.batch_trajectories": 32,
+    "train.buffer_capacity": 4096,
+    "train.checkpoint_every": 10000,
+    "train.async_actors": 16,
+    "train.drain_per_cycle": 64,
+    "train.traj_queue_size": 256,
+    "train.weight_broadcast_every": 20,
+    "train.fow_max_turns": 300,
+    "train.eval_every": 0
+  },
+  "runs": [
+    {
+      "name": "fow-resnet-h16-s0",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-gru-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "gru",
+        "encoding.history": 1,
+        "rnad.lr": 0.0001,
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-resnet-h16-s1",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-gru-s1",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "gru",
+        "encoding.history": 1,
+        "rnad.lr": 0.0001,
+        "train.seed": 1
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}

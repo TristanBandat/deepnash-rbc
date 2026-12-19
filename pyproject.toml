@@ -15,6 +15,10 @@ dependencies = [
   "polars>=1.43.2",
 ]
 
+[project.urls]
+Documentation = "https://tristanbandat.github.io/deepnash-rbc/"
+Repository = "https://github.com/TristanBandat/deepnash-rbc"
+
 [project.optional-dependencies]
 ui = ["flask>=3.0"]
 
@@ -30,6 +34,13 @@ notebooks = [
   "polars>=1.0",
   "orjson>=3.9",
 ]
+# Strong Fog of War opponent (GPL-3.0, optional). fow-rust is compiled on install
+# and needs cargo: `uv sync --group fow-bench`.
+fow-bench = ["misty-chess", "fow-rust"]
+
+[tool.uv.sources]
+misty-chess = { git = "https://github.com/brianhliou/misty", tag = "v0.1.3" }
+fow-rust = { git = "https://github.com/brianhliou/misty", tag = "v0.1.3", subdirectory = "fow_rust" }
 
 [project.scripts]
 deepnash-train = "deepnash_rbc.train:main"

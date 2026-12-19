@@ -42,6 +42,7 @@ Examples:
     uv run python tools/tournament.py --model v0.58.0 --dry-run
     uv run python tools/tournament.py --model v0.58.0            # vs whole field
     uv run python tools/tournament.py --model v0.58.0 --vs-top 20  # cheap version
+    uv run python tools/tournament.py --variant fow              # Fog of War ladder
 
 The leaderboard is printed at the end (and can be recomputed any time with
 --leaderboard-only). Elo is anchored so random = 0 when present.
@@ -61,9 +62,17 @@ from collections import OrderedDict, defaultdict
 from itertools import combinations
 from pathlib import Path
 
-BASELINES = ("random", "attacker", "trout", "mht")
+from deepnash_rbc.checkpoints import checkpoint_variant
+from deepnash_rbc.fow.opponents import FOW_BASELINES
+
+VARIANT_BASELINES = {"rbc": ("random", "attacker", "trout", "mht"), "fow": FOW_BASELINES}
+BASELINES = tuple(dict.fromkeys(b for bs in VARIANT_BASELINES.values() for b in bs))
+ENGINE_BASELINES = ("trout", "mht", "stockfish", "misty")
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_BASELINES = ["random", "trout", "mht"]
+DEFAULT_BASELINES = {"rbc": ["random", "trout", "mht"],
+                     "fow": ["random", "attacker", "stockfish"]}
+# one ladder per game: ratings of different variants are not comparable
+DEFAULT_OUT = {"rbc": "results/tournament.jsonl", "fow": "results/tournament_fow.jsonl"}
 
 _WORKER: dict = {}
 
@@ -106,11 +115,11 @@ def resolve_players(specs: list[str]) -> dict[str, str]:
 
 # ------------------------------------------------------------------ workers
 def _worker_init(players: dict, device: str, threshold: float, greedy: bool,
-                 cache_size: int):
+                 cache_size: int, variant: str = "rbc"):
     import torch
     from deepnash_rbc.eval import _ensure_stockfish
 
-    if any(spec in ("trout", "mht") for spec in players.values()):
+    if any(spec in ENGINE_BASELINES for spec in players.values()):
         _ensure_stockfish()
     _WORKER.update(
         players=players,
@@ -118,6 +127,7 @@ def _worker_init(players: dict, device: str, threshold: float, greedy: bool,
                torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         threshold=threshold,
         greedy=greedy,
+        variant=variant,
         nets=OrderedDict(),  # LRU: path -> (net, enc)
         cache_size=cache_size,
     )
@@ -139,28 +149,38 @@ def _get_net(path: str):
 def _make_player(name: str):
     from deepnash_rbc.agent import RNaDPlayer
     from deepnash_rbc.eval import _make_opponent
+    from deepnash_rbc.fow.opponents import make_fow_opponent
+    from deepnash_rbc.fow.player import FowPlayer
 
+    fow = _WORKER["variant"] == "fow"
     spec = _WORKER["players"][name]
     if spec in BASELINES:
-        return _make_opponent(spec)
+        return make_fow_opponent(spec) if fow else _make_opponent(spec)
     net, enc = _get_net(spec)
-    return RNaDPlayer(net, _WORKER["device"], history=enc.history,
-                      sample=not _WORKER["greedy"],
-                      sample_threshold=_WORKER["threshold"])
+    return (FowPlayer if fow else RNaDPlayer)(
+        net, _WORKER["device"], history=enc.history,
+        sample=not _WORKER["greedy"],
+        sample_threshold=_WORKER["threshold"])
 
 
 def _play_game(task):
     """(white_name, black_name, seconds) -> result row dict."""
     import chess
     from reconchess import LocalGame, play_local_game
+    from deepnash_rbc.config import TrainConfig
+    from deepnash_rbc.fow.play import play_fow_game
 
     white_name, black_name, seconds = task
     row = {"white": white_name, "black": black_name, "ts": round(time.time(), 1)}
     try:
         white = _make_player(white_name)
         black = _make_player(black_name)
-        winner, reason, hist = play_local_game(
-            white, black, game=LocalGame(seconds_per_player=seconds))
+        if _WORKER["variant"] == "fow":  # untimed
+            hist = play_fow_game(white, black, max_turns=TrainConfig().fow_max_turns)
+            winner, reason = hist.winner, hist.reason
+        else:
+            winner, reason, hist = play_local_game(
+                white, black, game=LocalGame(seconds_per_player=seconds))
     except Exception as e:
         row.update(winner="error", reason=f"{type(e).__name__}: {e}")
         return row
@@ -219,7 +239,9 @@ def main():
     ap.add_argument("players", nargs="*",
                     help="checkpoint paths/globs and/or baseline names "
                          f"{BASELINES}; default: all checkpoints/v*/*.pt "
-                         f"+ {' '.join(DEFAULT_BASELINES)}")
+                         f"+ {DEFAULT_BASELINES}")
+    ap.add_argument("--variant", choices=tuple(VARIANT_BASELINES), default="rbc",
+                    help="game to play; only checkpoints trained on it may enter")
     ap.add_argument("--pair-games", type=int, default=8,
                     help="games per unordered pair (colors alternate)")
     ap.add_argument("--workers", type=int, default=8)
@@ -232,7 +254,7 @@ def main():
                     help="checkpoint agents play argmax instead of sampling")
     ap.add_argument("--net-cache", type=int, default=8,
                     help="nets kept in memory per worker (LRU)")
-    ap.add_argument("--out", default="results/tournament.jsonl")
+    ap.add_argument("--out", default=None, help=f"per-game results; default {DEFAULT_OUT}")
     ap.add_argument("--model", action="append", default=None, metavar="VERSION",
                     help="play every checkpoint of this run (e.g. v0.58.0) "
                          "against the whole field and against each other; "
@@ -249,8 +271,9 @@ def main():
     args = ap.parse_args()
 
     specs = args.players or (
-        sorted(str(p) for p in (ROOT / "checkpoints").glob("v*/*.pt"))
-        + DEFAULT_BASELINES
+        sorted(str(p) for p in (ROOT / "checkpoints").glob("v*/*.pt")
+               if checkpoint_variant(p) == args.variant)
+        + DEFAULT_BASELINES[args.variant]
     )
     players = resolve_players(specs)
 
@@ -263,7 +286,14 @@ def main():
         players.update(ckpts)
         focus |= set(ckpts)
 
-    out = Path(args.out)
+    allowed = VARIANT_BASELINES[args.variant]
+    wrong = [n for n, spec in players.items()
+             if (spec not in allowed if spec in BASELINES
+                 else checkpoint_variant(spec) != args.variant)]
+    if wrong:
+        sys.exit(f"not {args.variant} players: {', '.join(sorted(wrong))} (see --variant)")
+
+    out = Path(args.out or DEFAULT_OUT[args.variant])
     out.parent.mkdir(parents=True, exist_ok=True)
     rows = []
     if out.exists():
@@ -355,8 +385,8 @@ def main():
             tasks.append((white, black, args.seconds))
     pyrandom.Random(0).shuffle(tasks)  # spread engine games across the run
     engine = sum(1 for t in tasks
-                 if players[t[0]] in ("trout", "mht")
-                 or players[t[1]] in ("trout", "mht"))
+                 if players[t[0]] in ENGINE_BASELINES
+                 or players[t[1]] in ENGINE_BASELINES)
     print(f"{len(players)} players, {len(tasks)} games to play "
           f"({engine} vs engine bots, ~30-60s each; rest are fast) "
           f"({len(rows)} already in {out})")
@@ -369,7 +399,7 @@ def main():
         t0 = time.time()
         with ctx.Pool(args.workers, initializer=_worker_init,
                       initargs=(players, args.device, args.threshold,
-                                args.greedy, args.net_cache)) as pool, \
+                                args.greedy, args.net_cache, args.variant)) as pool, \
                 out.open("a") as fh:
             for i, row in enumerate(pool.imap_unordered(_play_game, tasks), 1):
                 fh.write(json.dumps(row) + "\n")

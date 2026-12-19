@@ -1,0 +1,127 @@
+# Training
+
+```sh
+uv run deepnash-train-async --history 16 --set rnad.eta=0.5
+```
+
+This trains a ResNet on RBC for 80,000 steps with the settings of the strongest
+model so far. `--variant fow` trains on [Fog of War](fog-of-war.md) instead.
+
+!!! warning "It pauses during working hours"
+
+    By default training stops from 6:00 to 19:00, Monday to Friday, so that the
+    computer is quiet. To train right away, set `DEEPNASH_IGNORE_IDLE=1`. To turn
+    it off for good, use `--set train.idle_schedule=false`.
+
+!!! tip "Older GPUs"
+
+    Cards without native bf16, such as the RTX 20 series, train about 10 times
+    faster with `--no-amp`.
+
+## Changing settings
+
+Common settings have their own option, and every field of the
+[configuration](configuration.md) can be set by its path:
+
+```sh
+uv run deepnash-train-async \
+    --set rnad.eta=0.5 --set train.total_iters=160000 \
+    --history 16 --channels 128 --blocks 6 \
+    --async-actors 16 --device cuda
+```
+
+## Architectures
+
+| `--arch` | Memory of the game |
+|---|---|
+| `resnet` (default) | The last `--history` observations, stacked |
+| `gru`, `lstm` | A hidden state, updated with every decision |
+| `transformer` | Attention over all earlier decisions |
+| `xlstm` | A stack of xLSTM blocks |
+
+All but `resnet` see the whole game and ignore `--history`:
+
+```sh
+uv run deepnash-train-async --arch gru --set network.mixer_dim=256
+uv run deepnash-train-async --arch transformer --set network.mixer_layers=2
+```
+
+## What a run writes
+
+Everything goes to `checkpoints/v<version>/`, where the version is the one in
+`pyproject.toml`:
+
+| File | Contents |
+|---|---|
+| `deepnash_async_v<version>_<step>.pt` | Weights, optimizer and counters, every 10,000 steps |
+| `metrics_v<version>.jsonl` | Losses and win rates, one line per step |
+| `config.json` | All settings of the run |
+
+A checkpoint only fits the architecture it was trained with. **Raise the version
+in `pyproject.toml` before training a different one.** If you forget, the run stops
+with an error instead of mixing the two. [Campaigns](#campaigns) do this for you.
+
+The losses tell you whether training is stable, not whether the agent gets
+better: both players change at once. For that, [rate the checkpoints](evaluation.md).
+
+## Continuing a run
+
+```sh
+uv run deepnash-train-async --resume          # the latest checkpoint of this version
+uv run deepnash-train-async --resume PATH     # a certain one
+```
+
+Give the same architecture options as before.
+
+## Campaigns
+
+`scripts/train_campaign.py` trains several configurations one after the other and
+gives each its own version. A JSON file describes them; `sweeps/` has those used so
+far.
+
+```sh
+uv run python scripts/train_campaign.py --write-template my-sweep.json
+uv run python scripts/train_campaign.py --sweep my-sweep.json --dry-run
+uv run python scripts/train_campaign.py --sweep my-sweep.json
+```
+
+```json
+{
+  "defaults": {"encoding.history": 16, "rnad.eta": 0.5},
+  "runs": [
+    {"name": "baseline", "bump": "minor", "overrides": {"train.seed": 0}},
+    {"name": "longer", "resume": "v0.14.0", "overrides": {"train.total_iters": 160000}},
+    {"name": "branch", "from": "v0.14.0@70000", "overrides": {"rnad.lr": 1e-5}}
+  ],
+  "tournament": {"pair_games": 8, "workers": 8}
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `overrides` alone | A new run, with `defaults` applied first |
+| `resume` | Continues a version in place |
+| `from` | Starts a new version from one checkpoint of another |
+| `tournament` | Rates each run when it is done. With `keep_top`, **deletes** all but its best checkpoints |
+
+`resume` and `from` take their settings from the original run, not from `defaults`.
+Campaigns ignore the working hours above unless you add `--honour-idle`. While one
+runs, it changes the version in `pyproject.toml`, and restores it at the end.
+
+## Using the machine well
+
+`deepnash-bench` measures how many actors your computer should run. Give it a
+version, so that it measures your model and not the defaults:
+
+```sh
+uv run deepnash-bench --version 0.59.0 --counts 8,16,30 --actor-games 1,2,4
+```
+
+- `--async-actors`: processes playing games, one core each.
+- `--actor-games`: games per process. They share one network call, which helps the
+  ResNet a lot and the transformer little.
+- `train.max_batch_frames`: limits GPU memory for the sequence models by splitting
+  large batches. The result stays the same.
+
+`deepnash-train` is a simpler trainer in a single process. It is much slower, but
+easier to debug.

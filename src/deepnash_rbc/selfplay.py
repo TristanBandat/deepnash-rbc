@@ -20,12 +20,16 @@ from reconchess import LocalGame, play_local_game
 
 from .agent import RNaDPlayer
 from .config import Config
+from .fow.play import play_fow_game
+from .fow.player import FowPlayer
 from .network import DeepNashNet, make_net
 from .replay import Trajectory
 
 
 def play_one_game(net: DeepNashNet, device: torch.device, cfg: Config) -> List[Trajectory]:
     net.eval()
+    if cfg.encoding.variant == "fow":
+        return _play_one_fow_game(net, device, cfg)
     history = cfg.encoding.history
     white = RNaDPlayer(net, device, history=history, sample=cfg.train.selfplay_sample)
     black = RNaDPlayer(net, device, history=history, sample=cfg.train.selfplay_sample)
@@ -36,6 +40,17 @@ def play_one_game(net: DeepNashNet, device: torch.device, cfg: Config) -> List[T
         print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
         return []
     return [white.trajectory, black.trajectory]
+
+
+def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajectory]:
+    players = [FowPlayer(net, device, history=cfg.encoding.history,
+                         sample=cfg.train.selfplay_sample) for _ in range(2)]
+    try:
+        play_fow_game(*players, max_turns=cfg.train.fow_max_turns)
+    except Exception as e:  # as above: skip the game's data
+        print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
+        return []
+    return [p.trajectory for p in players]
 
 
 def collect(net: DeepNashNet, device: torch.device, cfg: Config, n_games: int) -> List[Trajectory]:
