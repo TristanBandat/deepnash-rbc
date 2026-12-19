@@ -19,7 +19,7 @@ import os
 from dataclasses import fields, is_dataclass
 
 from .checkpoints import metrics_path
-from .config import Config
+from .config import VARIANTS, Config, apply_variant
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -140,6 +140,14 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         "for each distinct value. Default: config value.",
     )
     p.add_argument(
+        "--variant",
+        choices=tuple(VARIANTS),
+        default=None,
+        help="Game to train on (EncodingConfig.variant): 'rbc' or 'fow' (Fog of War "
+        "chess). Shape-locked to existing checkpoints like --arch. Default: config "
+        "value.",
+    )
+    p.add_argument(
         "--arch",
         choices=("resnet", "gru", "lstm", "transformer", "xlstm"),
         default=None,
@@ -177,9 +185,10 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         nargs="+",
         default=None,
         metavar="NAME",
-        choices=["random", "attacker", "trout"],
+        choices=["random", "attacker", "trout", "stockfish"],
         help="Opponents for the in-training skill eval; your agent plays each as "
-        "both colors for win/draw/loss rates. 'trout' needs Stockfish (skipped if "
+        "both colors for win/draw/loss rates. 'stockfish' is the Fog of War "
+        "counterpart of 'trout'. 'trout' needs Stockfish (skipped if "
         "none is found). The heavy MHT/StrangeFish bots are intentionally NOT "
         "available here -- use them only in the stockfish-eval script "
         "(deepnash-stockfish-eval --mq-opponent). Default: config value.",
@@ -268,6 +277,8 @@ def config_from_args(argv: list[str] | None = None, prog: str | None = None) -> 
         cfg.network.blocks = args.blocks
     if args.history is not None:
         cfg.encoding.history = args.history
+    if args.variant is not None:
+        cfg.encoding.variant = args.variant
     if args.arch is not None:
         cfg.network.arch = args.arch
 
@@ -307,4 +318,4 @@ def config_from_args(argv: list[str] | None = None, prog: str | None = None) -> 
     if args.overrides:
         _apply_overrides(cfg, args.overrides)
 
-    return cfg
+    return apply_variant(cfg)

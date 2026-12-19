@@ -27,7 +27,7 @@ from .checkpoints import (
     version_dir,
 )
 from .cli import config_from_args
-from .config import Config
+from .config import Config, apply_variant
 from .eval import evaluate
 from .metrics import MetricsLogger
 from .network import make_net
@@ -51,7 +51,7 @@ def resolve_device(requested: str) -> torch.device:
 
 
 def main(cfg: Config | None = None) -> None:
-    cfg = cfg or config_from_args(prog="deepnash-train")
+    cfg = apply_variant(cfg or config_from_args(prog="deepnash-train"))
     torch.manual_seed(cfg.train.seed)
     device = resolve_device(cfg.train.device)
 
