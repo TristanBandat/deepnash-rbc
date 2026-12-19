@@ -33,3 +33,7 @@ results/rbc_games/histories/
 # Drawio
 **/*.bkp
 
+
+# Website built by zensical
+/site/
+/.cache/
