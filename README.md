@@ -11,8 +11,8 @@
 <p align="center">
   <h3 align="center">DeepNash for RBC</h3>
   <p align="center">
-    A model-free multiagend reinforcement learning model for Reconnaissance Blind Chess (RBC)<br/>
-    <a href="https://github.com/TristanBandat/deepnash-rbc"><strong>Explore the docs »</strong></a>
+    A model-free multi-agent reinforcement learning agent for Reconnaissance Blind Chess (RBC) and Fog of War chess<br/>
+    <a href="https://tristanbandat.github.io/deepnash-rbc/"><strong>Explore the docs »</strong></a>
     <br />
     <br />
     <a href="https://github.com/TristanBandat/deepnash-rbc/issues">Report Bug</a>
@@ -37,17 +37,8 @@
         <li><a href="#installation">Installation</a></li>
       </ul>
     </li>
-    <li>
-      <a href="#usage">Usage</a>
-      <ul>
-        <li><a href="#training">Training</a></li>
-        <li><a href="#sweeps-and-campaigns">Sweeps and campaigns</a></li>
-        <li><a href="#evaluation">Evaluation</a></li>
-        <li><a href="#fog-of-war-chess">Fog of War chess</a></li>
-        <li><a href="#playing-against-a-checkpoint">Playing against a checkpoint</a></li>
-        <li><a href="#playing-on-the-official-ladder">Playing on the official ladder</a></li>
-      </ul>
-    </li>
+    <li><a href="#usage">Usage</a></li>
+    <li><a href="#documentation">Documentation</a></li>
     <li><a href="#repository-layout">Repository Layout</a></li>
     <li><a href="#contributing">Contributing</a></li>
     <li><a href="#license">License</a></li>
@@ -58,11 +49,13 @@
 <!-- ABOUT THE PROJECT -->
 ## About The Project
 
-The project is being carried out by Tristan Bandat as his bachelor
-thesis at the Johannes Kepler University in the Bachelor AI program.
+The project began as Tristan Bandat's bachelor thesis in the AI program at Johannes
+Kepler University Linz, "Regularized Nash Dynamics for Reconnaissance Blind Chess"
+(2026). The thesis refers to [version 1.0.0](https://github.com/TristanBandat/deepnash-rbc/releases/tag/v1.0.0);
+development continues from there.
 
 The article [Mastering the game of Stratego with model-free multiagent reinforcement
-learning][https://www.science.org/doi/10.1126/science.add4679]([1)](#1) serves as the basis.
+learning](https://www.science.org/doi/10.1126/science.add4679) [[1]](#1) serves as the basis.
 
 > Reconnaissance Blind Chess (RBC) is a chess variant designed for new research in artificial intelligence (AI).
 > RBC includes imperfect information, long-term strategy, explicit observations, and almost no common knowledge.
@@ -113,171 +106,29 @@ runs with `uv run pytest`.
 <!-- USAGE EXAMPLES -->
 ## Usage
 
-Every entry point is a `uv run` command, so there is no virtualenv to activate.
-All of them accept `--help`.
-
-### Training
-
-The asynchronous trainer is the one used for every result in the thesis: a pool
-of CPU self-play actors feeds a single GPU learner.
-
 ```sh
-uv run deepnash-train-async                       # default configuration
-uv run deepnash-train-async --set rnad.eta=0.5 --seed 0
-uv run deepnash-train-async --resume              # continue the latest checkpoint
+uv run deepnash-train-async --history 16 --set rnad.eta=0.5   # train on RBC
+uv run deepnash-train-async --variant fow --arch gru          # train on Fog of War chess
+uv run python tools/tournament.py --model v0.14.0 --vs-top 20 # rate a run
+uv run deepnash-play --checkpoint-dir checkpoints             # play against a model
 ```
 
-Any configuration field can be overridden by dotted path with `--set`, and the
-common ones have their own flags:
+By default, training pauses on weekdays from 6:00 to 19:00. Set
+`DEEPNASH_IGNORE_IDLE=1` to train right away.
 
-```sh
-uv run deepnash-train-async \
-    --set rnad.eta=0.5 --set train.total_iters=160000 \
-    --history 16 --channels 128 --blocks 6 \
-    --async-actors 16 --device cuda
-```
+## Documentation
 
-Mixed precision (bf16) is on by default and suits recent GPUs. Cards without native
-bf16, such as the RTX 20 series, train about 10x faster with `--no-amp`.
+**Website: https://tristanbandat.github.io/deepnash-rbc/**
 
-Sequence models replace the stacked observation window with a learned memory
-over the whole game and ignore `--history`:
-
-```sh
-uv run deepnash-train-async --arch gru --set network.mixer_dim=256
-uv run deepnash-train-async --arch transformer --set network.mixer_layers=2
-```
-
-`--arch` takes `resnet` (default), `gru`, `lstm`, `transformer`, or `xlstm`.
-
-Checkpoints, metrics, and a pinned `config.json` land in
-`checkpoints/v<version>/`, where `<version>` is the project version from
-`pyproject.toml`. That version is the label tying a checkpoint to the
-architecture and hyperparameters that produced it, so **bump it in
-`pyproject.toml` before starting a run with a different architecture** —
-existing checkpoints are shape-locked to theirs.
-
-`deepnash-train` is the synchronous single-process trainer. It is simpler to
-debug but much slower; prefer `deepnash-train-async`.
-
-### Sweeps and campaigns
-
-`scripts/train_campaign.py` runs a list of configurations back-to-back,
-auto-versioning each so every run gets its own checkpoint folder. Runs are
-described in a JSON manifest (see `sweeps/` for the ones used in the thesis).
-
-```sh
-uv run python scripts/train_campaign.py --write-template my-sweep.json
-uv run python scripts/train_campaign.py --sweep sweeps/sweep.json --dry-run
-uv run python scripts/train_campaign.py --sweep sweeps/sweep.json
-```
-
-A manifest entry either starts fresh, `"resume"`s an existing version to a
-longer horizon, or `"from"`-forks a specific checkpoint into a new run. An
-optional `"tournament"` block rates each finished run against the baselines
-right away.
-
-### Evaluation
-
-**Internal tournament.** `tools/tournament.py` plays checkpoints and baseline
-bots against each other, appends every game to a JSONL log, and fits a
-Bradley–Terry/Elo leaderboard over it. Re-running the same command only plays
-the games still missing, so the ladder grows incrementally.
-
-```sh
-uv run python tools/tournament.py --model v0.14.0 --dry-run
-uv run python tools/tournament.py --model v0.14.0 --pair-games 8 --workers 8
-uv run python tools/tournament.py 'checkpoints/v0.14.0/*.pt' --vs-top 20
-uv run python tools/tournament.py --leaderboard-only
-```
-
-Baselines are `random`, `attacker`, `trout` (Stockfish-backed) and `mht`
-(multi-hypothesis tracking).
-
-**Stockfish move quality.** Play a checkpoint against an opponent, then replay
-the finished games against the arbiter's ground-truth board and grade every move
-— separating chess skill from information skill.
-
-```sh
-uv run deepnash-stockfish-eval \
-    -c checkpoints/v0.14.0/deepnash_async_v0.14.0_70000.pt \
-    --num-games 100 --mq-opponent trout mht \
-    --json results/eval.json
-```
-
-The observation history is read from the checkpoint itself. Add `--ladder` for a
-win-rate curve against TroutBot at a sweep of Stockfish skill levels.
-
-### Fog of War chess
-
-The same agent can be trained on Chess.com's Fog of War variant: you see only
-your own squares and those your pieces can move to, there is no check, and
-capturing the king wins. Automatic draws (threefold repetition, 50 moves) and the
-loss for a side without a move follow the [Obscuro paper](https://arxiv.org/abs/2506.01242),
-since Chess.com's own pages do not state them; both are constants in
-`src/deepnash_rbc/fow/rules.py`.
-
-```sh
-uv run deepnash-train-async --variant fow --arch gru
-uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow.json --dry-run
-uv run python tools/tournament.py --variant fow --dry-run
-uv run deepnash-stockfish-eval -c <fow checkpoint> --mq-opponent attacker stockfish
-```
-
-Fog of War has its own ladder, `results/tournament_fow.jsonl`. Its baselines are
-`random`, `attacker`, `stockfish` (plays on a guessed board) and `misty`.
-
-`misty` is [misty-chess](https://github.com/brianhliou/misty), a search engine
-that is not installed by default. It is licensed under GPL-3.0, unlike this
-repository (MIT). Installing it compiles its Rust extension, so it needs `cargo`:
-
-```sh
-uv sync --all-extras --group fow-bench
-uv run --group fow-bench python tools/tournament.py --variant fow \
-    random attacker stockfish misty --pair-games 8
-```
-
-### Playing against a checkpoint
-
-```sh
-uv run deepnash-play --checkpoint-dir checkpoints
-# then open http://127.0.0.1:8000
-```
-
-A local board UI to play a game yourself against a trained net (requires the
-`ui` extra, included in `uv sync --all-extras`).
-
-### Playing on the official ladder
-
-Deployment settings live in `rbc_connect.json` (git-tracked, so its history
-records which checkpoint was played when); credentials live in a git-ignored
-`.env` in the repository root.
-
-```sh
-cat > .env <<'EOF'
-RBC_USERNAME=<your bot account>
-RBC_PASSWORD=<your password>
-EOF
-
-uv run python scripts/rc_connect.py
-```
-
-```jsonc
-{
-  "checkpoint": "checkpoints/v0.14.0/deepnash_async_v0.14.0_70000.pt",
-  "device": null,              // null = cuda if available
-  "greedy": false,             // sample the policy; it is a mixed strategy
-  "sample_threshold": 0.05,    // drop actions below this, then renormalize
-  "server_url": "https://rbc.jhuapl.edu",
-  "ranked": true,
-  "keep_version": false,
-  "max_concurrent_games": 8
-}
-```
-
-Real environment variables take precedence over `.env`, and an empty password is
-prompted for at launch. `DEEPNASH_CKPT`, `DEEPNASH_DEVICE`, `DEEPNASH_GREEDY`
-and `DEEPNASH_SAMPLE_THRESHOLD` override the config file for one-off runs.
+- [Installation](docs/install.md)
+- [Training](docs/training.md): architectures, continuing runs, campaigns
+- [Evaluation](docs/evaluation.md): tournament and move quality
+- [Playing](docs/playing.md) in the browser and on the RBC server
+- [Fog of War](docs/fog-of-war.md): rules, observations, opponents
+- [How it works](docs/how-it-works.md): the method, step by step
+- [Results](docs/results.md)
+- [Configuration](docs/configuration.md): all important settings
+- [Development](docs/development.md): tests, notebooks, this website
 
 <!-- REPOSITORY LAYOUT -->
 ## Repository Layout
@@ -292,6 +143,7 @@ and `DEEPNASH_SAMPLE_THRESHOLD` override the config file for one-off runs.
 | `results/` | Tournament game log and evaluation reports |
 | `third_party/` | Vendored opponent bots (StrangeFish2, as a submodule) |
 | `tests/` | pytest suite |
+| `docs/` | The website |
 
 <!-- ROADMAP -->
 ## Roadmap
@@ -355,7 +207,7 @@ More information: [https://rbc.jhuapl.edu/](https://rbc.jhuapl.edu/)
 [pulls-shield]: https://img.shields.io/github/issues-pr/TristanBandat/deepnash-rbc.svg?style=for-the-badge
 [pulls-url]: https://github.com/TristanBandat/deepnash-rbc/pulls
 [license-shield]: https://img.shields.io/github/license/TristanBandat/deepnash-rbc.svg?style=for-the-badge
-[license-url]: https://github.com/TristanBandat/deepnash-rbc/blob/master/LICENSE.txt
+[license-url]: https://github.com/TristanBandat/deepnash-rbc/blob/main/LICENSE
 [closed_pulls-shield]: https://img.shields.io/github/issues-pr-closed/TristanBandat/deepnash-rbc?style=for-the-badge
 [closed_pulls-url]: https://github.com/TristanBandat/deepnash-rbc/pulls?q=is%3Apr+is%3Aclosed
 [closed_issues-shield]: https://img.shields.io/github/issues-closed/TristanBandat/deepnash-rbc?style=for-the-badge

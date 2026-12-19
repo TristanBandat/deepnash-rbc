@@ -4,6 +4,9 @@ This is just a convinient summary, not fully checked documentation.
 Don't trust this DOC blindly! 
 <br>- the author
 
+The current description is in [docs/how-it-works.md](docs/how-it-works.md). This file
+describes v0.2.0.
+
 ---
 
 Written by Claude 2026-06-30. Describes the current `dev` state of the code (project
