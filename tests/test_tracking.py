@@ -131,3 +131,19 @@ def test_training_tracker_survives_server_errors(capsys):
     t.log_metrics({"step": 10, "type": "train", "loss": 1.0})
     t.log_metrics({"step": 20, "type": "train", "loss": 1.0})  # silently skipped
     assert capsys.readouterr().err.count("[clearml]") == 1
+
+
+def test_queued_tasks_tell_docker_agents_to_use_uv(monkeypatch):
+    from deepnash_rbc import clearml_queue as Q
+
+    monkeypatch.delenv(Q.ENV_DOCKER, raising=False)
+    assert Q.docker_image() == "python:3.12-bookworm"
+    monkeypatch.setenv(Q.ENV_DOCKER, "nvidia/cuda:12.8.0-base-ubuntu24.04")
+    assert Q.docker_image() == "nvidia/cuda:12.8.0-base-ubuntu24.04"
+
+    args = Q.docker_arguments()
+    assert args[::2] == ["-e"] * (len(args) // 2)
+    env = dict(a.split("=", 1) for a in args[1::2])
+    assert env["CLEARML_AGENT_FORCE_UV"] == "1"
+    assert json.loads(env["CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS"]) \
+        == ["--extra", "clearml"]

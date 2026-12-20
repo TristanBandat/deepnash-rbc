@@ -5,6 +5,12 @@ at. The agent clones the repository at that commit, runs ``uv sync`` from
 ``uv.lock`` (agent.package_manager.type: uv) and starts the script, which reads
 its inputs from the task's parameters (``task.get_parameters_as_dict()``).
 
+An agent in Docker mode runs the task in :data:`DOCKER_IMAGE` (or
+``$DEEPNASH_CLEARML_DOCKER``). It gets the uv settings from the task itself, as
+environment variables of the container (:func:`docker_arguments`), so it needs
+no ``agent`` section in its own ``clearml.conf``. An agent without Docker
+ignores both.
+
 The commit must be on the git remote, since that is where the agent clones
 from. :func:`git_source` checks this, so a task never points at code the agent
 cannot fetch.
@@ -12,6 +18,8 @@ cannot fetch.
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -21,6 +29,26 @@ from . import tracking
 ROOT = Path(__file__).resolve().parents[2]
 # what a queued script may change; anything else uncommitted is irrelevant to it
 _CODE = ["src", "scripts", "tools", "pyproject.toml", "uv.lock"]
+
+ENV_DOCKER = "DEEPNASH_CLEARML_DOCKER"
+DOCKER_IMAGE = "python:3.12-bookworm"  # the version in .python-version
+_EXTRA = ["--extra", "clearml"]
+
+
+def docker_image() -> str:
+    return os.environ.get(ENV_DOCKER) or DOCKER_IMAGE
+
+
+def docker_arguments() -> list[str]:
+    """The agent settings of tools/clearml_agents.sh, as environment variables
+    the agent inside the container reads (``CLEARML_AGENT__<path>``): install
+    from ``uv.lock`` with the clearml extra."""
+    env = {
+        "CLEARML_AGENT_FORCE_UV": "1",
+        "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS": json.dumps(_EXTRA),
+        "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_RUN_EXTRA_ARGS": json.dumps(_EXTRA),
+    }
+    return [arg for key, value in env.items() for arg in ("-e", f"{key}={value}")]
 
 
 def _git(*args: str) -> str:
@@ -71,6 +99,8 @@ def create_and_enqueue(project: str, name: str, script: str, params: dict,
         add_task_init_call=False, detect_repository=False)
     if source.get("diff"):
         task.set_script(diff=source["diff"])
+    task.set_base_docker(docker_image=docker_image(),
+                         docker_arguments=docker_arguments())
     task.set_parameters_as_dict(params)
     task.set_tags(sorted(set(tags)))
     if parent:

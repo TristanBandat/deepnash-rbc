@@ -143,6 +143,11 @@ worker picks them up. `tools/clearml_agents.sh` sets up two such workers on the
 training computer: `gpu` for training and `cpu` for tournaments. The worker
 checks out the commit a task names, so push it first.
 
+An agent in Docker mode, such as a shared ClearML installation, needs none of
+that setup: each queued task names its image (`python:3.12-bookworm`, or
+`DEEPNASH_CLEARML_DOCKER`) and tells the agent in the container to install from
+`uv.lock` with the `clearml` extra.
+
 ```sh
 uv run --extra clearml python scripts/clearml_run.py --sweep my-sweep.json --dry-run
 uv run --extra clearml python scripts/clearml_run.py --sweep my-sweep.json --queue gpu
