@@ -20,6 +20,7 @@ from dataclasses import fields, is_dataclass
 
 from .checkpoints import metrics_path
 from .config import VARIANTS, Config, apply_variant
+from .tracking import set_enabled
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -238,6 +239,15 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         "Auto-suppressed when stdout isn't a TTY. Default: config value (on).",
     )
     p.add_argument(
+        "--clearml",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Track this run as a ClearML task (needs `uv sync --extra clearml` "
+        "and ~/clearml.conf). Sets DEEPNASH_CLEARML, so the default comes from "
+        "that env var (off). See deepnash_rbc/tracking.py for the other "
+        "DEEPNASH_CLEARML_* settings.",
+    )
+    p.add_argument(
         "--fast-learner",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -307,6 +317,10 @@ def config_from_args(argv: list[str] | None = None, prog: str | None = None) -> 
         cfg.train.resume = args.resume
     if args.progress is not None:
         cfg.train.progress = args.progress
+    if args.clearml is not None:
+        # an env var rather than a Config field: tracking is not a property of
+        # the model, so it must not be pinned into v<version>/config.json
+        set_enabled(args.clearml)
     if args.fast_learner is not None:
         cfg.rnad.fast_learner = args.fast_learner
     if args.compile_net is not None:

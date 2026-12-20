@@ -31,6 +31,12 @@ be exploited; `tools/policy_eval.py` measures the difference.
 [Fog of War](fog-of-war.md) has its own ladder, `--variant fow`. Ratings from the
 two cannot be compared.
 
+With `--clearml`, a tournament becomes a ClearML task in
+`deepnash-rbc/<variant>/ladder`, with its progress, the leaderboard and the
+results file. Each checkpoint's Elo also goes to its training run's task as
+`ladder/elo`. `--leaderboard-only --clearml` refreshes those numbers without
+playing.
+
 ## Move quality
 
 `deepnash-stockfish-eval` plays games and then has Stockfish grade each move on the

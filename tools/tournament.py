@@ -43,6 +43,12 @@ Examples:
     uv run python tools/tournament.py --model v0.58.0            # vs whole field
     uv run python tools/tournament.py --model v0.58.0 --vs-top 20  # cheap version
     uv run python tools/tournament.py --variant fow              # Fog of War ladder
+    uv run python tools/tournament.py --variant fow --model v0.77.0 --clearml
+
+With --clearml (or DEEPNASH_CLEARML=1) the invocation becomes a ClearML task:
+progress while games are played, the leaderboard as a table, the results JSONL
+as an artifact, and each checkpoint's Elo reported back to its training run's
+task as ``ladder/elo``. The JSONL on disk stays the source of truth.
 
 The leaderboard is printed at the end (and can be recomputed any time with
 --leaderboard-only). Elo is anchored so random = 0 when present.
@@ -55,6 +61,7 @@ import glob
 import json
 import math
 import multiprocessing as mp
+import os
 import random as pyrandom
 import sys
 import time
@@ -62,6 +69,7 @@ from collections import OrderedDict, defaultdict
 from itertools import combinations
 from pathlib import Path
 
+from deepnash_rbc import tracking
 from deepnash_rbc.checkpoints import checkpoint_variant
 from deepnash_rbc.fow.opponents import FOW_BASELINES
 
@@ -200,7 +208,9 @@ def _play_game(task):
 from deepnash_rbc.analysis.elo import bradley_terry  # noqa: E402
 
 
-def print_leaderboard(rows: list[dict], players: dict[str, str]):
+def print_leaderboard(rows: list[dict], players: dict[str, str]) -> list[dict]:
+    """Print the leaderboard and return its rows (rank, player, elo, games,
+    score, se), best first."""
     played = defaultdict(float)
     score = defaultdict(float)
     errors = 0
@@ -219,17 +229,61 @@ def print_leaderboard(rows: list[dict], players: dict[str, str]):
     names = [n for n in players if played[n]]
     if not names:
         print("no completed games yet")
-        return
+        return []
     elo = bradley_terry(rows, names)
     print(f"\n=== Leaderboard ({int(sum(played.values()) / 2)} games"
           + (f", {errors} errored" if errors else "") + ") ===")
     print(f"{'player':<24} {'elo':>7} {'games':>6} {'score':>7} {'+/-':>5}")
-    for name in sorted(names, key=lambda x: -elo[x]):
+    board = []
+    for rank, name in enumerate(sorted(names, key=lambda x: -elo[x]), 1):
         n = played[name]
         # 1-sigma Elo uncertainty from a balanced binomial approximation
         se = 347.0 / math.sqrt(n) if n else float("inf")
         print(f"{name:<24} {elo[name]:>7.0f} {int(n):>6} "
               f"{score[name] / n:>7.2f} {se:>5.0f}")
+        board.append({"rank": rank, "player": name, "elo": round(elo[name], 1),
+                      "games": int(n), "score": round(score[name] / n, 3),
+                      "se": round(se, 1)})
+    return board
+
+
+# ------------------------------------------------------------------ ClearML
+def start_ladder_task(args, players: dict[str, str], n_games: int):
+    """One ClearML task per invocation (only the parent process; the spawn
+    workers never import tracking)."""
+    name = f"ladder {args.variant} {time.strftime('%Y-%m-%d %H:%M')}"
+    if args.clearml_name:
+        name += f" {args.clearml_name}"
+    tags = [f"variant:{args.variant}", *tracking.env_tags()]
+    tags += [f"model:{m.rstrip('/').rsplit('/', 1)[-1]}" for m in args.model or []]
+    if args.vs_top is not None:
+        tags.append(f"vs-top:{args.vs_top}")
+    if args.leaderboard_only:
+        tags.append("leaderboard-only")
+    task = tracking.init_task(f"{tracking.base_project()}/{args.variant}/ladder",
+                              name, "testing", tags,
+                              parent=os.environ.get(tracking.ENV_PARENT))
+    task.connect({k: v for k, v in vars(args).items() if k != "players"}, name="args")
+    task.connect({"specs": " ".join(args.players) or "(auto)",
+                  "players": len(players), "games_scheduled": n_games}, name="field")
+    print(f"[clearml] ladder task {task.id} ({name})")
+    return task
+
+
+def report_ladder(task, board: list[dict], players: dict[str, str], out: Path,
+                  variant: str, n_rows: int) -> None:
+    logger = task.get_logger()
+    if board:
+        table = [["rank", "player", "elo", "games", "score", "+/-"]]
+        table += [[r["rank"], r["player"], r["elo"], r["games"], r["score"], r["se"]]
+                  for r in board]
+        logger.report_table("leaderboard", variant, iteration=0, table_plot=table)
+    logger.report_single_value("games_in_file", n_rows)
+    logger.report_single_value("players_rated", len(board))
+    task.upload_artifact(out.name, artifact_object=str(out), wait_on_upload=True)
+    ckpts = {n: s for n, s in players.items() if s not in BASELINES}
+    n = tracking.report_elo_to_runs(board, ckpts, variant)
+    print(f"[clearml] leaderboard reported; ladder Elo sent to {n} training run(s)")
 
 
 # --------------------------------------------------------------------- main
@@ -268,6 +322,13 @@ def main():
                     help="print how many games would be played, then exit")
     ap.add_argument("--leaderboard-only", action="store_true",
                     help="recompute the leaderboard from --out and exit")
+    ap.add_argument("--clearml", action=argparse.BooleanOptionalAction,
+                    default=tracking.enabled(),
+                    help="track this ladder run as a ClearML task (default: on "
+                         "when DEEPNASH_CLEARML=1); with --leaderboard-only it "
+                         "refreshes the leaderboard and Elo on the training runs")
+    ap.add_argument("--clearml-name", default=None,
+                    help="text appended to the ClearML task name")
     args = ap.parse_args()
 
     specs = args.players or (
@@ -305,7 +366,11 @@ def main():
                      f"rendered leaderboard")
 
     if args.leaderboard_only:
-        print_leaderboard(rows, players)
+        board = print_leaderboard(rows, players)
+        if args.clearml:
+            task = start_ladder_task(args, players, 0)
+            report_ladder(task, board, players, out, args.variant, len(rows))
+            tracking.finish(task, None)
         return
 
     # resume: schedule only what is missing per pair
@@ -394,6 +459,23 @@ def main():
     if args.dry_run:
         return
 
+    task = start_ladder_task(args, players, len(tasks)) if args.clearml else None
+    try:
+        board = _play(args, tasks, players, rows, out, task)
+        if task is not None:
+            report_ladder(task, board, players, out, args.variant, len(rows))
+    except BaseException as e:
+        if task is not None:
+            tracking.finish(task, None if isinstance(e, SystemExit) and not e.code
+                            else e)
+        raise
+    if task is not None:
+        tracking.finish(task, None)
+
+
+def _play(args, tasks, players, rows, out, task) -> list[dict]:
+    logger = task.get_logger() if task is not None else None
+    errors = 0
     if tasks:
         ctx = mp.get_context("spawn")
         t0 = time.time()
@@ -405,6 +487,12 @@ def main():
                 fh.write(json.dumps(row) + "\n")
                 fh.flush()
                 rows.append(row)
+                errors += row["winner"] == "error"
+                if logger is not None and (i % 10 == 0 or i == len(tasks)):
+                    logger.report_scalar("progress", "games", i, iteration=i)
+                    logger.report_scalar("progress", "errors", errors, iteration=i)
+                    logger.report_scalar("progress", "s_per_game",
+                                         (time.time() - t0) / i, iteration=i)
                 if row["winner"] == "error":
                     print(f"[{i}/{len(tasks)}] ERROR {row['white']} vs "
                           f"{row['black']}: {row['reason']}", flush=True)
@@ -414,7 +502,7 @@ def main():
                     print(f"[{i}/{len(tasks)}] {rate:.1f}s/game, "
                           f"ETA {eta:.0f} min", flush=True)
 
-    print_leaderboard(rows, players)
+    return print_leaderboard(rows, players)
 
 
 if __name__ == "__main__":

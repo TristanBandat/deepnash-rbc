@@ -114,6 +114,28 @@ writes only to a temporary folder.
 Campaigns ignore the working hours above unless you add `--honour-idle`. While one
 runs, it changes the version in `pyproject.toml`, and restores it at the end.
 
+## Tracking runs in ClearML
+
+Training, campaigns and the ladder can also report to a ClearML server. This is
+off by default, and the files above stay the source of truth.
+
+```sh
+uv sync --extra clearml
+uv run clearml-init                                   # once per machine: server and keys
+uv run deepnash-train-async --clearml                 # one run
+uv run python scripts/train_campaign.py --sweep my-sweep.json --clearml
+uv run python tools/clearml_backfill.py --since 0.64.0   # import finished runs
+```
+
+Every run becomes a task in `deepnash-rbc/<variant>`, with its settings, the
+metrics as plots and the checkpoints as models. A campaign is a task in
+`deepnash-rbc/campaigns`, with its runs and tournaments as child tasks. The task
+id is kept in `checkpoints/v<version>/clearml_task.json`, so `--resume` continues
+the same task. Setting `DEEPNASH_CLEARML=1` does the same as `--clearml`. The
+other `DEEPNASH_CLEARML_*` settings are described in `src/deepnash_rbc/tracking.py`.
+For example, `DEEPNASH_CLEARML_UPLOAD=1` uploads the checkpoints instead of
+recording only their path.
+
 ## Using the machine well
 
 `deepnash-bench` measures how many actors your computer should run. Give it a

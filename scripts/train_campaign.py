@@ -97,6 +97,7 @@ from deepnash_rbc.checkpoints import (
     next_free_version,
 )
 from deepnash_rbc.config import Config
+from deepnash_rbc import tracking
 from deepnash_rbc.version import get_version
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -408,7 +409,7 @@ def _checkpoint_path(name: str) -> Path:
     return CHECKPOINTS / ver / f"deepnash_async_{name}.pt"
 
 
-def tournament_and_prune(version: str, tcfg: dict) -> None:
+def tournament_and_prune(version: str, tcfg: dict, env: dict | None = None) -> None:
     T = _tournament_mod()
     new_pts = sorted((CHECKPOINTS / f"v{version}").glob("*.pt"))
     if not new_pts:
@@ -437,9 +438,11 @@ def tournament_and_prune(version: str, tcfg: dict) -> None:
            "--workers", str(tcfg.get("workers", 8)),
            "--threshold", str(tcfg.get("threshold", 0.05)),
            "--out", str(out)]
+    if env is not None and env.get(tracking.ENV_ON) == "1":
+        cmd += ["--clearml", "--clearml-name", f"gauntlet v{version}"]
     print(f"[campaign] v{version}: gauntlet vs {len(players) - len(new_pts)} "
           f"opponents\n[campaign] $ {' '.join(cmd[:6])} ...")
-    result = subprocess.run(cmd, cwd=ROOT)
+    result = subprocess.run(cmd, cwd=ROOT, env=env)
     if result.returncode != 0:
         print(f"[campaign] tournament exited {result.returncode}; NOT pruning.")
         return
@@ -457,6 +460,38 @@ def tournament_and_prune(version: str, tcfg: dict) -> None:
           f"{[p.name for p in keep]}, pruning {len(drop)} checkpoint(s)")
     for p in drop:
         p.unlink()
+    removed = tracking.remove_checkpoint_models(CHECKPOINTS / f"v{version}",
+                                                [p.name for p in drop])
+    if removed:
+        print(f"[campaign] v{version}: removed {removed} pruned model(s) from ClearML")
+
+
+# ------------------------------------------------------------------ ClearML
+def start_campaign_task(sweep: Path | None, plan: list[Planned]):
+    """Parent task of the campaign; every run and gauntlet becomes its child."""
+    import time
+
+    name = f"{sweep.stem if sweep else 'campaign'} {time.strftime('%Y-%m-%d %H:%M')}"
+    task = tracking.init_task(f"{tracking.base_project()}/campaigns", name,
+                              "controller", tracking.env_tags())
+    if sweep:
+        task.connect_configuration(sweep.resolve(), name="sweep manifest")
+    print(f"[campaign] ClearML task {task.id} ({name})")
+    return task
+
+
+def report_campaign(task, plan: list[Planned], status: list[str], it: int) -> None:
+    """The campaign's run table: version, name, kind, status and child task id."""
+    if task is None:
+        return
+    rows = [["#", "version", "name", "kind", "status", "task"]]
+    for i, (p, s) in enumerate(zip(plan, status), 1):
+        tid = tracking.read_task_id(CHECKPOINTS / f"v{p.version}") or ""
+        rows.append([i, f"v{p.version}", p.name, p.kind, s, tid])
+    try:
+        task.get_logger().report_table("runs", "plan", iteration=it, table_plot=rows)
+    except Exception as e:
+        print(f"[campaign] ClearML run table failed: {e}")
 
 
 # --------------------------------------------------------------------- main
@@ -469,6 +504,11 @@ def main() -> None:
                          "and their defaults, then exit")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the plan, run nothing")
+    ap.add_argument("--clearml", action=argparse.BooleanOptionalAction,
+                    default=tracking.enabled(),
+                    help="track the campaign as a ClearML task, with every run "
+                         "and gauntlet as a child task (default: on when "
+                         "DEEPNASH_CLEARML=1)")
     idle = ap.add_mutually_exclusive_group()
     idle.add_argument("--ignore-idle", dest="ignore_idle", action="store_true",
                       default=IGNORE_IDLE,
@@ -514,27 +554,51 @@ def main() -> None:
     env = os.environ.copy()
     if args.ignore_idle:
         env["DEEPNASH_IGNORE_IDLE"] = "1"
+    campaign = start_campaign_task(args.sweep, plan) if args.clearml else None
+    if campaign is not None:
+        env[tracking.ENV_ON] = "1"
+        env[tracking.ENV_PARENT] = campaign.id
+        if args.sweep:
+            env[tracking.ENV_TAGS] = ",".join(
+                filter(None, [env.get(tracking.ENV_TAGS), f"sweep:{args.sweep.stem}"]))
     print(f"[campaign] idle schedule: "
           f"{'ignored (24/7)' if args.ignore_idle else 'honoured'}")
     # A resume points pyproject at an OLD version; restore the original verbatim
     # afterward so the campaign leaves the working tree's version field untouched.
     original_pyproject = PYPROJECT.read_text()
+    status = ["planned"] * len(plan)
+    exc: BaseException | None = None
     try:
         for i, p in enumerate(plan, 1):
             write_version(p.version)  # what get_version() reads in the subprocess
             cmd = ["uv", "run", "deepnash-train-async", *p.args]
+            if campaign is not None:
+                cmd.append("--clearml")
             print(f"\n[campaign] === run {i}/{len(plan)}  v{p.version} "
                   f"[{p.name}] ({p.kind}) ===")
-            result = subprocess.run(cmd, cwd=ROOT, env=env)
+            run_env = {**env, tracking.ENV_NAME: p.name}
+            status[i - 1] = "running"
+            report_campaign(campaign, plan, status, i)
+            result = subprocess.run(cmd, cwd=ROOT, env=run_env)
             if result.returncode != 0:
+                status[i - 1] = f"exited {result.returncode}"
+                report_campaign(campaign, plan, status, i)
                 print(f"[campaign] run {i} (v{p.version}) exited "
                       f"{result.returncode}; stopping.")
                 sys.exit(result.returncode)
+            status[i - 1] = "trained"
             if tournament_cfg:
-                tournament_and_prune(p.version, tournament_cfg)
+                tournament_and_prune(p.version, tournament_cfg, env)
+                status[i - 1] = "trained + gauntlet"
+            report_campaign(campaign, plan, status, i)
+    except BaseException as e:
+        exc = None if isinstance(e, SystemExit) and not e.code else e
+        raise
     finally:
         PYPROJECT.write_text(original_pyproject)
         print("[campaign] restored pyproject.toml version")
+        if campaign is not None:
+            tracking.finish(campaign, exc)
     print("\n[campaign] all runs complete.")
 
 

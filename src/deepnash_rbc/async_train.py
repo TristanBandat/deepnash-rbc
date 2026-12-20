@@ -61,6 +61,7 @@ from .replay import ReplayBuffer
 from .rnad.trainer import CollatedBatch, RNaDLearner
 from .schedule import wait_until_allowed
 from .selfplay import play_one_game
+from . import tracking
 from .train import resolve_device
 from .weights import WeightBus
 
@@ -248,7 +249,8 @@ def run_async(cfg: Config | None = None) -> None:
             f"(wall_s={resume_wall:.1f})"
         )
 
-    metrics = MetricsLogger(metrics_file, resume_wall_s=resume_wall)
+    tracker = tracking.start_training(cfg)
+    metrics = MetricsLogger(metrics_file, resume_wall_s=resume_wall, tracker=tracker)
 
     n_actors = max(1, cfg.train.async_actors)
     n_games = max(1, cfg.train.actor_games)
@@ -281,6 +283,7 @@ def run_async(cfg: Config | None = None) -> None:
                     "games_seen": games_seen,
                     "net_cfg": asdict(cfg.network), "enc_cfg": asdict(cfg.encoding)}, path)
         tqdm.write(f"[async] saved {path}{note}")
+        tracker.register_checkpoint(path, step)
 
     def _on_idle():
         # pause actors, then checkpoint so a long idle is crash-safe
@@ -318,6 +321,7 @@ def run_async(cfg: Config | None = None) -> None:
         dynamic_ncols=True, smoothing=0.05,
         disable=not (cfg.train.progress and sys.stdout.isatty()),
     )
+    exc: Optional[BaseException] = None
     try:
         while step < cfg.train.total_iters:
             # 0) idle outside the training window (pause actors, sleep the learner)
@@ -386,6 +390,9 @@ def run_async(cfg: Config | None = None) -> None:
                 pbar.set_postfix(buf=len(buffer), q=_qsize(traj_q),
                                  games=games_seen, loss=round(last.get("loss", 0.0), 3))
                 last_log = time.time()
+    except BaseException as e:
+        exc = e
+        raise
     finally:
         pbar.close()
         if prefetcher is not None:
@@ -402,6 +409,7 @@ def run_async(cfg: Config | None = None) -> None:
             pass
         for p in procs:
             p.join(timeout=3)
+        tracker.close(exc)
         print("[async] stopped")
 
 

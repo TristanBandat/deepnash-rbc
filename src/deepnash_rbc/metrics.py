@@ -23,8 +23,10 @@ import torch
 
 
 class MetricsLogger:
-    def __init__(self, path: str, resume_wall_s: float = 0.0):
+    def __init__(self, path: str, resume_wall_s: float = 0.0, tracker=None):
         self.path = path
+        # optional mirror (tracking.TrainingTracker); the JSONL stays canonical
+        self.tracker = tracker
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         # Seed the clock so wall_s CONTINUES from a resume rather than restarting
         # at 0: a fresh start passes 0.0; a resume passes the wall_s recorded at
@@ -35,6 +37,8 @@ class MetricsLogger:
         record = {"wall_s": round(time.time() - self._t0, 1), **record}
         with open(self.path, "a") as f:
             f.write(json.dumps(record) + "\n")
+        if self.tracker is not None:
+            self.tracker.log_metrics(record)
 
 
 def _record_step(rec: Dict) -> int | None:

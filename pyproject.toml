@@ -21,6 +21,9 @@ Repository = "https://github.com/TristanBandat/deepnash-rbc"
 
 [project.optional-dependencies]
 ui = ["flask>=3.0"]
+clearml = [
+    "clearml>=2.4.2",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.0"]

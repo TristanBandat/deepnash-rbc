@@ -1,0 +1,133 @@
+"""Tests for the optional ClearML tracking layer (no server, no clearml needed)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from deepnash_rbc import tracking
+from deepnash_rbc.cli import config_from_args
+from deepnash_rbc.config import Config
+from deepnash_rbc.metrics import MetricsLogger
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    # setenv first so monkeypatch restores the original state at teardown even
+    # when the code under test writes os.environ directly (cli --clearml does)
+    for name in (tracking.ENV_ON, tracking.ENV_TRAIN_EVERY, tracking.ENV_PARENT):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def test_off_by_default_gives_null_tracker(tmp_path):
+    cfg = Config()
+    cfg.train.checkpoint_dir = str(tmp_path)
+    tracker = tracking.start_training(cfg, version="0.0.1")
+    assert isinstance(tracker, tracking.NullTracker)
+    tracker.log_metrics({"step": 1, "type": "train", "loss": 1.0})
+    tracker.register_checkpoint("x.pt", 1)
+    tracker.close()
+    assert not (tmp_path / "v0.0.1" / tracking.TASK_FILE).exists()
+
+
+def test_cli_flag_sets_env():
+    config_from_args(["--clearml"])
+    assert tracking.enabled()
+    config_from_args(["--no-clearml"])
+    assert not tracking.enabled()
+
+
+def test_cli_flag_absent_leaves_env(monkeypatch):
+    monkeypatch.setenv(tracking.ENV_ON, "1")
+    config_from_args([])
+    assert tracking.enabled()
+
+
+def test_enabled_without_package_fails_loudly(monkeypatch):
+    monkeypatch.setenv(tracking.ENV_ON, "1")
+    monkeypatch.setitem(__import__("sys").modules, "clearml", None)
+    with pytest.raises(RuntimeError, match="uv sync --extra clearml"):
+        tracking._clearml()
+
+
+def test_tracking_is_not_pinned_into_config():
+    cfg = config_from_args(["--clearml"])
+    assert "clearml" not in json.dumps(cfg.__dict__, default=lambda o: o.__dict__)
+
+
+def test_scalars_from_record():
+    rec = {"wall_s": 3.2, "step": 50, "type": "train", "loss": 0.5, "buffer": 64,
+           "note": "x", "nan": float("nan"), "flag": True}
+    got = {t: (s, v) for t, s, v in tracking.scalars_from_record(rec)}
+    assert got == {"train/loss": ("loss", 0.5), "train/buffer": ("buffer", 64.0),
+                   "train/flag": ("flag", 1.0)}
+
+
+def test_should_report_thins_train_only():
+    assert tracking.should_report({"step": 20, "type": "train"}, 10)
+    assert not tracking.should_report({"step": 21, "type": "train"}, 10)
+    assert tracking.should_report({"step": 21, "type": "skill"}, 10)
+    assert tracking.should_report({"iter": 5, "type": "skill"}, 10)
+
+
+def test_task_id_roundtrip(tmp_path):
+    assert tracking.read_task_id(tmp_path) is None
+    tracking.write_task_id(tmp_path, "abc123", "deepnash-rbc/fow")
+    assert tracking.read_task_id(tmp_path) == "abc123"
+    (tmp_path / tracking.TASK_FILE).write_text("not json")
+    assert tracking.read_task_id(tmp_path) is None
+
+
+class _Recorder(tracking.NullTracker):
+    def __init__(self):
+        self.records = []
+
+    def log_metrics(self, record):
+        self.records.append(record)
+
+
+def test_metrics_logger_mirrors_to_tracker(tmp_path):
+    rec = _Recorder()
+    path = tmp_path / "m.jsonl"
+    logger = MetricsLogger(str(path), tracker=rec)
+    logger.log({"step": 1, "type": "train", "loss": 2.0})
+    on_disk = [json.loads(l) for l in path.read_text().splitlines()]
+    assert rec.records == on_disk  # the same record, wall_s included
+
+
+class _FakeLogger:
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    def report_scalar(self, title, series, value, iteration):
+        if self.fail:
+            raise ConnectionError("server gone")
+        self.calls.append((title, series, value, iteration))
+
+
+class _FakeTask:
+    def __init__(self, logger):
+        self._logger = logger
+
+    def get_logger(self):
+        return self._logger
+
+
+def test_training_tracker_reports_thinned(monkeypatch):
+    monkeypatch.setenv(tracking.ENV_TRAIN_EVERY, "2")
+    log = _FakeLogger()
+    t = tracking.TrainingTracker(_FakeTask(log), upload=False)
+    for step in (1, 2, 3, 4):
+        t.log_metrics({"step": step, "type": "train", "loss": float(step)})
+    t.log_metrics({"step": 3, "type": "skill", "vs_random": 0.9})
+    assert log.calls == [("train/loss", "loss", 2.0, 2), ("train/loss", "loss", 4.0, 4),
+                         ("skill/vs_random", "vs_random", 0.9, 3)]
+
+
+def test_training_tracker_survives_server_errors(capsys):
+    t = tracking.TrainingTracker(_FakeTask(_FakeLogger(fail=True)), upload=False)
+    t.log_metrics({"step": 10, "type": "train", "loss": 1.0})
+    t.log_metrics({"step": 20, "type": "train", "loss": 1.0})  # silently skipped
+    assert capsys.readouterr().err.count("[clearml]") == 1
