@@ -13,6 +13,7 @@ inference for the small ResNet is cheap relative to the reconchess game logic.
 
 from __future__ import annotations
 
+import random
 from typing import List
 
 import torch
@@ -20,7 +21,7 @@ from reconchess import LocalGame, play_local_game
 
 from .agent import RNaDPlayer
 from .config import Config
-from .fow.play import play_fow_game
+from .fow.play import play_fow_game, random_opening
 from .fow.player import FowPlayer
 from .network import DeepNashNet, make_net
 from .replay import Trajectory
@@ -47,8 +48,11 @@ def play_one_game(net: DeepNashNet, device: torch.device, cfg: Config) -> List[T
 def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajectory]:
     players = [FowPlayer(net, device, history=cfg.encoding.history,
                          sample=cfg.train.selfplay_sample) for _ in range(2)]
+    opening = []
+    if random.random() < cfg.train.fow_opening_share:
+        opening = random_opening(random.randint(1, cfg.train.fow_opening_moves))
     try:
-        game = play_fow_game(*players, max_turns=cfg.train.fow_max_turns)
+        game = play_fow_game(*players, max_turns=cfg.train.fow_max_turns, opening=opening)
     except Exception as e:  # as above: skip the game's data
         print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
         return []

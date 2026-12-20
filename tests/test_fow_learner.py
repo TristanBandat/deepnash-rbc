@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import random
 from dataclasses import asdict
 
 import numpy as np
@@ -14,6 +15,8 @@ from deepnash_rbc.cli import config_from_args
 from deepnash_rbc.config import Config, EncodingConfig, NetworkConfig, TrainConfig, apply_variant
 from deepnash_rbc.encoding.moves import PASS_INDEX
 from deepnash_rbc.fow.encoding import FOW_FRAME_CHANNELS
+from deepnash_rbc.fow.play import play_fow_game, random_opening
+from deepnash_rbc.fow.player import FowPlayer
 from deepnash_rbc.network import make_net
 from deepnash_rbc.play_session import load_net
 from deepnash_rbc.replay import MOVE
@@ -83,9 +86,6 @@ def test_every_architecture_learns_from_fow_games(arch):
 
 
 def test_learner_rebuilds_the_stack_the_actor_saw():
-    from deepnash_rbc.fow.play import play_fow_game
-    from deepnash_rbc.fow.player import FowPlayer
-
     cfg = tiny()
     net = make_net(cfg.encoding, cfg.network).eval()
     seen = {True: [], False: []}
@@ -131,3 +131,47 @@ def test_variant_flag_sets_dependent_fields():
                           "--set", "train.fow_max_turns=600"])
     with pytest.raises(ValueError, match="variant"):
         config_from_args(["--set", "encoding.variant=nope"])
+
+
+def test_random_openings_are_history_but_not_steps():
+    cfg = tiny()
+    cfg.train.fow_opening_share, cfg.train.fow_opening_moves = 1.0, 6
+    random.seed(0)
+    trajs = trajectories(cfg, n_games=8)
+    skipped = {len(t.frames) - len(t) for t in trajs}
+    assert skipped <= set(range(1, 7)) and len(skipped) > 1
+    for t in trajs:
+        k = len(t.frames) - len(t)
+        assert [s.turn for s in t] == list(range(k, len(t.frames)))
+        assert all(np.array_equal(s.obs, f) for s, f in zip(t, t.frames[k:]))
+
+
+def test_learner_rebuilds_the_stacks_the_actor_saw_after_an_opening():
+    cfg = tiny()
+    cfg.train.fow_opening_share = 1.0
+    net = make_net(cfg.encoding, cfg.network).eval()
+    seen = []
+    net.register_forward_pre_hook(lambda _, args: seen.append(args[0].clone()))
+    player_a, player_b = (FowPlayer(net, CPU, history=4) for _ in range(2))
+    game = play_fow_game(player_a, player_b, max_turns=10, opening=random_opening(5))
+    assert game.num_turns() > 10
+    learner = RNaDLearner(cfg, net, CPU)
+    for i, player in enumerate((player_a, player_b)):
+        stacks = learner._to_device(learner.collate([player.trajectory]))[0]
+        assert torch.equal(stacks.float(), torch.cat(seen[i::2]))
+
+
+@pytest.mark.parametrize("arch", ["resnet", "lstm"])
+def test_learner_accepts_random_openings(arch):
+    cfg = tiny(arch)
+    cfg.train.fow_opening_share = 1.0
+    out = RNaDLearner(cfg, make_net(cfg.encoding, cfg.network), CPU).update(trajectories(cfg))
+    assert np.isfinite(out["loss"])
+
+
+@pytest.mark.parametrize("field, value", [("fow_opening_share", 1.5), ("fow_opening_moves", 0)])
+def test_opening_settings_are_checked(field, value):
+    cfg = tiny()
+    setattr(cfg.train, field, value)
+    with pytest.raises(ValueError, match=field):
+        apply_variant(cfg)

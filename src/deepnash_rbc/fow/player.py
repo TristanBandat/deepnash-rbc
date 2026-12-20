@@ -27,6 +27,11 @@ class FowPlayer(PolicyMixin):
         self.encoder.reset()
         self._reset_policy()
 
+    def watch(self, obs: Observation) -> None:
+        """A turn whose move is already decided: history for later, not a Step."""
+        self.encoder.observe(obs)
+        self._commit()
+
     def choose_move(self, obs: Observation) -> chess.Move:
         self.encoder.observe(obs)
         _, _, logits = self._forward()
@@ -34,8 +39,11 @@ class FowPlayer(PolicyMixin):
         legal = np.asarray(sorted(index_to_move), dtype=np.int64)
         action, logp = self._sample_from(logits, legal)
         self._record(MOVE, legal, action, logp)
-        self.trajectory.frames.append(self.encoder.commit_turn().astype(np.uint8))
+        self._commit()
         return index_to_move[action]
+
+    def _commit(self) -> None:
+        self.trajectory.frames.append(self.encoder.commit_turn().astype(np.uint8))
 
     def finish(self, winner: Optional[chess.Color]) -> None:
         self.trajectory.z = 0.0 if winner is None else (

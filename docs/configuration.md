@@ -59,6 +59,8 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `checkpoint_every` | 10,000 | Steps between checkpoints |
 | `eval_every` | 0 | Steps between test games; 0 is never |
 | `fow_max_turns` | 300 | Fog of War: moves per player until a draw |
+| `fow_opening_share` | 0 | Fog of War: share of self-play games that begin with random moves. These moves are not trained on |
+| `fow_opening_moves` | 8 | Most random moves per player in such a game; the number is drawn from 1 to this |
 | `idle_schedule` | true | Pause during working hours |
 | `train_start_hour`, `train_stop_hour` | 19, 6 | On working days, train between these hours |
 | `train_days` | 0–4 | The working days; Monday is 0 |

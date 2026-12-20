@@ -166,6 +166,12 @@ class TrainConfig:
     # Fog of War only: moves per player before a game is a draw. One move is one
     # decision step, so this must not exceed network.max_seq (prefix archs).
     fow_max_turns: int = 300
+    # Fog of War only: share of self-play games that begin with random moves, and
+    # the most such moves per player (drawn uniformly from 1 to this). They put the
+    # pieces in places self-play rarely reaches. The players see them happen, but
+    # they are not training steps. 0 = every game starts from the initial position.
+    fow_opening_share: float = 0.0
+    fow_opening_moves: int = 8
     checkpoint_every: int = 10_000
     checkpoint_dir: str = "checkpoints"
     seed: int = 0
@@ -285,6 +291,11 @@ def apply_variant(cfg: Config) -> Config:
     cfg.encoding.frame_channels = VARIANTS[variant]
     check_network(cfg.network)
     if variant == "fow":
+        if not 0.0 <= cfg.train.fow_opening_share <= 1.0:
+            raise ValueError("train.fow_opening_share must be between 0 and 1")
+        if not 1 <= cfg.train.fow_opening_moves < cfg.train.fow_max_turns:
+            raise ValueError("train.fow_opening_moves must be at least 1 and below "
+                             "train.fow_max_turns")
         if cfg.train.eval_opponents == TrainConfig().eval_opponents:
             cfg.train.eval_opponents = ("random", "attacker", "stockfish")
         if (cfg.network.arch in ("transformer", "xlstm")
