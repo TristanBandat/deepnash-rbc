@@ -43,6 +43,23 @@ Chess.com's pages do not cover two cases. They follow the
 In training, a game also ends as a draw after 300 moves per player
 (`train.fow_max_turns`).
 
+## Starting positions
+
+By default every self-play game starts from the normal position. Two options let a share
+of the games (`train.fow_opening_share`) begin with moves that are already decided:
+random ones, or openings from a file (`train.fow_opening_file`). Both players see these
+moves as history, but they are never trained on.
+
+`openings/fow_balanced.txt` holds balanced positions after 4 to 12 moves per side, in
+which Stockfish chose the moves. Training with it uses outside chess knowledge for the
+starting positions, though not for any move the network learns from.
+`openings/fow_balanced_test.txt` is kept for testing and shares no position with it.
+
+```sh
+uv run python tools/make_fow_openings.py --out openings/fow_balanced.txt \
+    --exclude openings/fow_balanced_test.txt
+```
+
 ## What the network sees
 
 One frame per turn, of 28 planes of 8×8:

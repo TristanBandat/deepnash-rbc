@@ -21,7 +21,7 @@ from reconchess import LocalGame, play_local_game
 
 from .agent import RNaDPlayer
 from .config import Config
-from .fow.play import play_fow_game, random_opening
+from .fow.play import load_openings, play_fow_game, random_opening
 from .fow.player import FowPlayer
 from .network import DeepNashNet, make_net
 from .replay import Trajectory
@@ -50,7 +50,10 @@ def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajector
                          sample=cfg.train.selfplay_sample) for _ in range(2)]
     opening = []
     if random.random() < cfg.train.fow_opening_share:
-        opening = random_opening(random.randint(1, cfg.train.fow_opening_moves))
+        if cfg.train.fow_opening_file:
+            opening = random.choice(load_openings(cfg.train.fow_opening_file))
+        else:
+            opening = random_opening(random.randint(1, cfg.train.fow_opening_moves))
     try:
         game = play_fow_game(*players, max_turns=cfg.train.fow_max_turns, opening=opening)
     except Exception as e:  # as above: skip the game's data

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import random
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,8 +16,9 @@ from deepnash_rbc.cli import config_from_args
 from deepnash_rbc.config import Config, EncodingConfig, NetworkConfig, TrainConfig, apply_variant
 from deepnash_rbc.encoding.moves import PASS_INDEX
 from deepnash_rbc.fow.encoding import FOW_FRAME_CHANNELS
-from deepnash_rbc.fow.play import play_fow_game, random_opening
+from deepnash_rbc.fow.play import load_openings, play_fow_game, random_opening
 from deepnash_rbc.fow.player import FowPlayer
+from deepnash_rbc.fow.rules import FowGame
 from deepnash_rbc.network import make_net
 from deepnash_rbc.play_session import load_net
 from deepnash_rbc.replay import MOVE
@@ -175,3 +177,30 @@ def test_opening_settings_are_checked(field, value):
     setattr(cfg.train, field, value)
     with pytest.raises(ValueError, match=field):
         apply_variant(cfg)
+
+
+def test_openings_from_a_file(tmp_path):
+    lines = ["e2e4 e7e5 g1f3 b8c6", "d2d4 d7d5"]
+    path = tmp_path / "openings.txt"
+    path.write_text("\n".join(lines) + "\n")
+    cfg = tiny()
+    cfg.train.fow_opening_share, cfg.train.fow_opening_file = 1.0, str(path)
+    random.seed(0)
+    trajs = trajectories(cfg, n_games=8)
+    assert {len(t.frames) - len(t) for t in trajs} == {1, 2}
+
+
+def test_empty_opening_file_is_refused(tmp_path):
+    path = tmp_path / "empty.txt"
+    path.write_text("\n")
+    with pytest.raises(ValueError, match="no openings"):
+        load_openings(str(path))
+
+
+@pytest.mark.parametrize("name", ["fow_balanced.txt", "fow_balanced_test.txt"])
+def test_shipped_openings_can_be_played(name):
+    for opening in load_openings(str(Path(__file__).parents[1] / "openings" / name)):
+        game = FowGame()
+        for move in opening:
+            game.push(move)
+        assert not game.is_over()

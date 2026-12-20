@@ -172,6 +172,9 @@ class TrainConfig:
     # they are not training steps. 0 = every game starts from the initial position.
     fow_opening_share: float = 0.0
     fow_opening_moves: int = 8
+    # Fog of War only: take the openings of those games from this file instead of
+    # playing random moves (one per line, UCI moves; see tools/make_fow_openings.py).
+    fow_opening_file: str | None = None
     checkpoint_every: int = 10_000
     checkpoint_dir: str = "checkpoints"
     seed: int = 0

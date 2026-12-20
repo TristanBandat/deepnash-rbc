@@ -9,7 +9,8 @@ the moves that are already decided.
 from __future__ import annotations
 
 import random
-from typing import List, Optional, Sequence
+from functools import lru_cache
+from typing import List, Optional, Sequence, Tuple
 
 import chess
 
@@ -26,6 +27,17 @@ def random_opening(moves_per_player: int) -> List[chess.Move]:
                 break
         else:
             return list(game.board.move_stack)
+
+
+@lru_cache(maxsize=1)
+def load_openings(path: str) -> Tuple[Tuple[chess.Move, ...], ...]:
+    """The openings in ``path``: one per line, UCI moves separated by spaces."""
+    with open(path) as f:
+        openings = tuple(tuple(map(chess.Move.from_uci, line.split()))
+                         for line in f if line.strip())
+    if not openings:
+        raise ValueError(f"no openings in {path}")
+    return openings
 
 
 def play_fow_game(white, black, max_turns: Optional[int] = None,

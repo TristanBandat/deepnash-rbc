@@ -60,6 +60,7 @@ from .network import make_net
 from .replay import ReplayBuffer
 from .rnad.trainer import CollatedBatch, RNaDLearner
 from .schedule import wait_until_allowed
+from .fow.play import load_openings
 from .selfplay import play_one_game
 from . import tracking
 from .train import resolve_device
@@ -216,6 +217,8 @@ class BatchPrefetcher:
 # -- learner (main process) --------------------------------------------------
 def run_async(cfg: Config | None = None) -> None:
     cfg = apply_variant(cfg or Config())
+    if cfg.train.fow_opening_file:
+        load_openings(cfg.train.fow_opening_file)  # a bad file fails here, not in the actors
     torch.manual_seed(cfg.train.seed)
     device = resolve_device(cfg.train.device)
     ctx = mp.get_context("spawn")
