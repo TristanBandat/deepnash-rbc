@@ -136,6 +136,31 @@ other `DEEPNASH_CLEARML_*` settings are described in `src/deepnash_rbc/tracking.
 For example, `DEEPNASH_CLEARML_UPLOAD=1` uploads the checkpoints instead of
 recording only their path.
 
+### Queued runs
+
+Runs can also wait in a queue on the ClearML server until a `clearml-agent`
+worker picks them up. `tools/clearml_agents.sh` sets up two such workers on the
+training computer: `gpu` for training and `cpu` for tournaments. The worker
+checks out the commit a task names, so push it first.
+
+```sh
+uv run --extra clearml python scripts/clearml_run.py --sweep my-sweep.json --dry-run
+uv run --extra clearml python scripts/clearml_run.py --sweep my-sweep.json --queue gpu
+uv run --extra clearml python scripts/clearml_ladder.py --variant fow --model v0.80.0 --queue cpu
+```
+
+Each run of the sweep file becomes a task. Its `run` and `overrides` parameters
+can be edited in the web interface, so a task can be cloned, changed and queued
+again. A queued run gets the next version that no task on the server has, and
+uploads its checkpoints to the ClearML file server. A resume or fork downloads
+its starting checkpoint from there. With a `tournament` section, each finished
+run queues its tournament on `cpu`, which then keeps only its best `keep_top`
+checkpoints.
+
+Before the first queued tournament, put the existing results on the server once
+with `tools/tournament.py --variant fow --leaderboard-only --clearml`. Put the
+existing checkpoints there with `tools/clearml_backfill.py`.
+
 ## Using the machine well
 
 `deepnash-bench` measures how many actors your computer should run. Give it a

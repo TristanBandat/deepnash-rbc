@@ -1,0 +1,208 @@
+"""ClearML as the shared store of queued runs: versions, checkpoints, ladder.
+
+A queued run (scripts/clearml_run.py, scripts/clearml_ladder.py) executes in a
+fresh agent checkout, so it cannot look at a checkpoints/ folder that holds every
+earlier run. Everything it needs comes from the ClearML server instead:
+
+* versions: every training task is tagged ``version:<X.Y.Z>``; the next free
+  version is the largest tagged one bumped (as checkpoints.next_free_version
+  does for folders on disk)
+* checkpoints: the output models of those tasks, uploaded to the file server
+* the pinned config: each task's ``config.json`` configuration object
+* the ladder: the results JSONL artifact of the newest ladder task of a variant
+
+Downloads land in a local work folder laid out like checkpoints/ (``v<version>/``
+with config.json, clearml_task.json and the .pt files), so the rest of the code
+reads them unchanged. Its root is ``DEEPNASH_RUN_DIR`` (default
+``~/.cache/deepnash-rbc``).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Optional
+
+from . import tracking
+from .checkpoints import _version_key, next_free_version as _next_free
+from .config import VARIANTS
+
+ENV_RUN_DIR = "DEEPNASH_RUN_DIR"
+_STEP_RE = re.compile(r"_v(\d+\.\d+\.\d+)_(\d+)\.pt$")
+
+
+def run_dir() -> Path:
+    return Path(os.environ.get(ENV_RUN_DIR) or "~/.cache/deepnash-rbc").expanduser()
+
+
+def _clearml():
+    return tracking._clearml()
+
+
+def _version_of(tags) -> Optional[str]:
+    for tag in tags or ():
+        if tag.startswith(tracking.VERSION_TAG):
+            return tag[len(tracking.VERSION_TAG):]
+    return None
+
+
+def training_tasks(variant: Optional[str] = None) -> list[dict]:
+    """Every training task carrying a version tag, newest first:
+    ``{"id", "version", "variant", "status"}``."""
+    clearml = _clearml()
+    variants = [variant] if variant else list(VARIANTS)
+    out = []
+    for v in variants:
+        project = f"{tracking.base_project()}/{v}"
+        try:
+            rows = clearml.Task.query_tasks(
+                project_name=project,
+                task_filter={"type": ["training"], "order_by": ["-last_update"]},
+                additional_return_fields=["tags", "status", "project"])
+        except Exception:  # project does not exist yet
+            continue
+        for row in rows:
+            version = _version_of(row.get("tags"))
+            if version:
+                out.append({"id": row["id"], "version": version, "variant": v,
+                            "status": row.get("status")})
+    return out
+
+
+def taken_versions() -> set[str]:
+    return {t["version"] for t in training_tasks()}
+
+
+def next_free_version(level: str, also_taken=()) -> str:
+    """Next unused version at ``level`` over everything tagged on the server
+    (plus ``also_taken``, e.g. folders in the local work dir)."""
+    taken = taken_versions() | set(also_taken)
+    from .version import get_version
+
+    return _next_free(level, taken, get_version())
+
+
+def version_tasks(version: str) -> list[dict]:
+    version = version.lstrip("v")
+    return [t for t in training_tasks() if t["version"] == version]
+
+
+def version_models(version: str) -> dict[int, object]:
+    """step -> Model over all tasks of a version (a resumed version has several;
+    the newest task wins a step both registered)."""
+    clearml = _clearml()
+    models: dict[int, object] = {}
+    for t in reversed(version_tasks(version)):  # oldest first, newest overwrites
+        task = clearml.Task.get_task(task_id=t["id"])
+        for m in task.models["output"]:
+            match = _STEP_RE.search(m.name or "")
+            if match and match.group(1) == version.lstrip("v"):
+                models[int(match.group(2))] = m
+    return models
+
+
+def fetch_version(version: str, root: Path, steps: Optional[list[int]] = None,
+                  models: Optional[dict] = None) -> Path:
+    """Lay out ``root/v<version>/`` with config.json, clearml_task.json and the
+    checkpoints of ``steps`` (all when None) downloaded from the file server."""
+    clearml = _clearml()
+    version = version.lstrip("v")
+    tasks = version_tasks(version)
+    if not tasks:
+        raise RuntimeError(f"no ClearML training task is tagged version:{version}")
+    vdir = Path(root) / f"v{version}"
+    vdir.mkdir(parents=True, exist_ok=True)
+    newest = clearml.Task.get_task(task_id=tasks[0]["id"])
+    if not (vdir / "config.json").exists():
+        text = None
+        for t in tasks:  # newest first; any task of the version has the same arch
+            text = clearml.Task.get_task(task_id=t["id"]).get_configuration_object(
+                "config.json")
+            if text:
+                break
+        if not text:
+            raise RuntimeError(f"v{version}: no task has a config.json configuration")
+        (vdir / "config.json").write_text(text)
+    tracking.write_task_id(vdir, newest.id,
+                           f"{tracking.base_project()}/{tasks[0]['variant']}")
+    models = models if models is not None else version_models(version)
+    for step in (sorted(models) if steps is None else steps):
+        if step not in models:
+            raise RuntimeError(f"v{version} has no checkpoint at step {step}")
+        dest = vdir / f"deepnash_async_v{version}_{step}.pt"
+        if dest.exists():
+            continue
+        local = models[step].get_local_copy(raise_on_error=True)
+        if not local:
+            raise RuntimeError(f"could not download {models[step].name} "
+                               f"({models[step].url})")
+        tmp = dest.with_suffix(".part")
+        shutil.copyfile(local, tmp)
+        tmp.rename(dest)
+    return vdir
+
+
+def resolve_source(spec: str) -> tuple[str, int]:
+    """``v<version>[@<step>]`` -> (version, step); the latest step when omitted."""
+    version, _, step = spec.lstrip("v").partition("@")
+    models = version_models(version)
+    if not models:
+        raise RuntimeError(f"v{version} has no checkpoints on the ClearML server")
+    if step:
+        if int(step) not in models:
+            raise RuntimeError(f"v{version} has no checkpoint at step {step} "
+                               f"(has {sorted(models)})")
+        return version, int(step)
+    return version, max(models)
+
+
+# ------------------------------------------------------------------ ladder
+def ladder_project(variant: str) -> str:
+    return f"{tracking.base_project()}/{variant}/ladder"
+
+
+def latest_ladder_results(variant: str, filename: str) -> Optional[Path]:
+    """Download the results JSONL of the newest completed ladder task of
+    ``variant`` that has one; None when there is none yet."""
+    clearml = _clearml()
+    try:
+        ids = clearml.Task.query_tasks(
+            project_name=ladder_project(variant),
+            task_filter={"status": ["completed"], "order_by": ["-last_update"]})
+    except Exception:
+        return None
+    for tid in ids:
+        task = clearml.Task.get_task(task_id=tid)
+        art = task.artifacts.get(filename)
+        if art is not None:
+            local = art.get_local_copy(raise_on_error=True)
+            print(f"[store] ladder results from task {tid}")
+            return Path(local)
+    return None
+
+
+def field(variant: str) -> dict[str, tuple[str, int, object]]:
+    """Every checkpoint of ``variant`` on the server: player name
+    (``v<version>_<step>``) -> (version, step, Model)."""
+    out = {}
+    for version in sorted({t["version"] for t in training_tasks(variant)},
+                          key=_version_key):
+        for step, model in version_models(version).items():
+            out[f"v{version}_{step}"] = (version, step, model)
+    return out
+
+
+def remove_models(version: str, keep_steps: set[int]) -> int:
+    """Delete every checkpoint model of ``version`` except ``keep_steps``,
+    weights on the file server included. Returns how many were removed."""
+    clearml = _clearml()
+    removed = 0
+    for step, model in version_models(version).items():
+        if step in keep_steps:
+            continue
+        if clearml.Model.remove(model, delete_weights_file=True,
+                                raise_on_errors=False):
+            removed += 1
+    return removed

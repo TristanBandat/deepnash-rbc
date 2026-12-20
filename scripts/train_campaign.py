@@ -177,13 +177,14 @@ def resume_step(version: str) -> int | None:
     return int(Path(latest).stem.rsplit("_", 1)[1])  # deepnash_async_v0.43.0_80000
 
 
-def pinned_flat(version: str) -> dict:
+def pinned_flat(version: str, root: Path | None = None) -> dict:
     """A version's pinned ``config.json`` flattened to sweepable ``section.field``.
 
     Replays the exact hyper-parameters that produced the checkpoint so drifted
-    ``config.py`` defaults can't leak into a continuation. ``version`` is bare.
+    ``config.py`` defaults can't leak into a continuation. ``version`` is bare;
+    ``root`` is the checkpoints folder (default: this repo's).
     """
-    cfg_path = CHECKPOINTS / f"v{version}" / "config.json"
+    cfg_path = (root or CHECKPOINTS) / f"v{version}" / "config.json"
     if not cfg_path.exists():
         sys.exit(f"[campaign] no config.json for v{version} at {cfg_path}")
     cfg = json.loads(cfg_path.read_text())
@@ -432,7 +433,7 @@ def tournament_and_prune(version: str, tcfg: dict, env: dict | None = None) -> N
                   if n not in T.BASELINES][: int(tcfg.get("incumbents", 5))]
     players += [str(_checkpoint_path(n)) for n in incumbents]
 
-    cmd = ["uv", "run", "python", "tools/tournament.py", *players,
+    cmd = [sys.executable, "tools/tournament.py", *players,
            "--variant", variant,
            "--pair-games", str(tcfg.get("pair_games", 8)),
            "--workers", str(tcfg.get("workers", 8)),

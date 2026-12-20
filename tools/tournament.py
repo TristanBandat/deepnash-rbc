@@ -286,93 +286,19 @@ def report_ladder(task, board: list[dict], players: dict[str, str], out: Path,
     print(f"[clearml] leaderboard reported; ladder Elo sent to {n} training run(s)")
 
 
-# --------------------------------------------------------------------- main
-def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("players", nargs="*",
-                    help="checkpoint paths/globs and/or baseline names "
-                         f"{BASELINES}; default: all checkpoints/v*/*.pt "
-                         f"+ {DEFAULT_BASELINES}")
-    ap.add_argument("--variant", choices=tuple(VARIANT_BASELINES), default="rbc",
-                    help="game to play; only checkpoints trained on it may enter")
-    ap.add_argument("--pair-games", type=int, default=8,
-                    help="games per unordered pair (colors alternate)")
-    ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--seconds", type=float, default=900,
-                    help="clock per player per game (server default 900)")
-    ap.add_argument("--device", default=None, help="cuda / cpu (default: auto)")
-    ap.add_argument("--threshold", type=float, default=0.05,
-                    help="sample_threshold for checkpoint agents")
-    ap.add_argument("--greedy", action="store_true",
-                    help="checkpoint agents play argmax instead of sampling")
-    ap.add_argument("--net-cache", type=int, default=8,
-                    help="nets kept in memory per worker (LRU)")
-    ap.add_argument("--out", default=None, help=f"per-game results; default {DEFAULT_OUT}")
-    ap.add_argument("--model", action="append", default=None, metavar="VERSION",
-                    help="play every checkpoint of this run (e.g. v0.58.0) "
-                         "against the whole field and against each other; "
-                         "pairs touching no --model checkpoint are skipped. "
-                         "Repeatable")
-    ap.add_argument("--vs-top", type=int, default=None, metavar="N",
-                    help="only schedule players with no games yet in --out "
-                         "against the top-N established players (by Elo from "
-                         "--out); skip established-vs-established pairs")
-    ap.add_argument("--dry-run", action="store_true",
-                    help="print how many games would be played, then exit")
-    ap.add_argument("--leaderboard-only", action="store_true",
-                    help="recompute the leaderboard from --out and exit")
-    ap.add_argument("--clearml", action=argparse.BooleanOptionalAction,
-                    default=tracking.enabled(),
-                    help="track this ladder run as a ClearML task (default: on "
-                         "when DEEPNASH_CLEARML=1); with --leaderboard-only it "
-                         "refreshes the leaderboard and Elo on the training runs")
-    ap.add_argument("--clearml-name", default=None,
-                    help="text appended to the ClearML task name")
-    args = ap.parse_args()
+# ----------------------------------------------------------------- schedule
+def read_rows(out: Path) -> list[dict]:
+    try:
+        return [json.loads(line) for line in out.read_text().splitlines() if line]
+    except json.JSONDecodeError:
+        sys.exit(f"{out} is not a JSONL results file -- --out expects the "
+                 f"per-game results (e.g. results/tournament.jsonl), not a "
+                 f"rendered leaderboard")
 
-    specs = args.players or (
-        sorted(str(p) for p in (ROOT / "checkpoints").glob("v*/*.pt")
-               if checkpoint_variant(p) == args.variant)
-        + DEFAULT_BASELINES[args.variant]
-    )
-    players = resolve_players(specs)
 
-    # --model: the focus set. Its checkpoints join the field even if the
-    # positional specs (or the auto default, on a run whose files landed after
-    # the glob) would not have picked them up.
-    focus: set[str] = set()
-    for spec in args.model or []:
-        ckpts = resolve_model(spec)
-        players.update(ckpts)
-        focus |= set(ckpts)
-
-    allowed = VARIANT_BASELINES[args.variant]
-    wrong = [n for n, spec in players.items()
-             if (spec not in allowed if spec in BASELINES
-                 else checkpoint_variant(spec) != args.variant)]
-    if wrong:
-        sys.exit(f"not {args.variant} players: {', '.join(sorted(wrong))} (see --variant)")
-
-    out = Path(args.out or DEFAULT_OUT[args.variant])
-    out.parent.mkdir(parents=True, exist_ok=True)
-    rows = []
-    if out.exists():
-        try:
-            rows = [json.loads(line) for line in out.read_text().splitlines() if line]
-        except json.JSONDecodeError:
-            sys.exit(f"{out} is not a JSONL results file -- --out expects the "
-                     f"per-game results (e.g. results/tournament.jsonl), not a "
-                     f"rendered leaderboard")
-
-    if args.leaderboard_only:
-        board = print_leaderboard(rows, players)
-        if args.clearml:
-            task = start_ladder_task(args, players, 0)
-            report_ladder(task, board, players, out, args.variant, len(rows))
-            tracking.finish(task, None)
-        return
-
+def schedule(args, players: dict[str, str], rows: list[dict],
+             focus: set[str], out: Path) -> list[tuple]:
+    """The games still to play: (white, black, seconds), shuffled."""
     # resume: schedule only what is missing per pair
     done = defaultdict(int)
     opponents = defaultdict(set)
@@ -455,6 +381,90 @@ def main():
     print(f"{len(players)} players, {len(tasks)} games to play "
           f"({engine} vs engine bots, ~30-60s each; rest are fast) "
           f"({len(rows)} already in {out})")
+    return tasks
+
+
+# --------------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("players", nargs="*",
+                    help="checkpoint paths/globs and/or baseline names "
+                         f"{BASELINES}; default: all checkpoints/v*/*.pt "
+                         f"+ {DEFAULT_BASELINES}")
+    ap.add_argument("--variant", choices=tuple(VARIANT_BASELINES), default="rbc",
+                    help="game to play; only checkpoints trained on it may enter")
+    ap.add_argument("--pair-games", type=int, default=8,
+                    help="games per unordered pair (colors alternate)")
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--seconds", type=float, default=900,
+                    help="clock per player per game (server default 900)")
+    ap.add_argument("--device", default=None, help="cuda / cpu (default: auto)")
+    ap.add_argument("--threshold", type=float, default=0.05,
+                    help="sample_threshold for checkpoint agents")
+    ap.add_argument("--greedy", action="store_true",
+                    help="checkpoint agents play argmax instead of sampling")
+    ap.add_argument("--net-cache", type=int, default=8,
+                    help="nets kept in memory per worker (LRU)")
+    ap.add_argument("--out", default=None, help=f"per-game results; default {DEFAULT_OUT}")
+    ap.add_argument("--model", action="append", default=None, metavar="VERSION",
+                    help="play every checkpoint of this run (e.g. v0.58.0) "
+                         "against the whole field and against each other; "
+                         "pairs touching no --model checkpoint are skipped. "
+                         "Repeatable")
+    ap.add_argument("--vs-top", type=int, default=None, metavar="N",
+                    help="only schedule players with no games yet in --out "
+                         "against the top-N established players (by Elo from "
+                         "--out); skip established-vs-established pairs")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="print how many games would be played, then exit")
+    ap.add_argument("--leaderboard-only", action="store_true",
+                    help="recompute the leaderboard from --out and exit")
+    ap.add_argument("--clearml", action=argparse.BooleanOptionalAction,
+                    default=tracking.enabled(),
+                    help="track this ladder run as a ClearML task (default: on "
+                         "when DEEPNASH_CLEARML=1); with --leaderboard-only it "
+                         "refreshes the leaderboard and Elo on the training runs")
+    ap.add_argument("--clearml-name", default=None,
+                    help="text appended to the ClearML task name")
+    args = ap.parse_args()
+
+    specs = args.players or (
+        sorted(str(p) for p in (ROOT / "checkpoints").glob("v*/*.pt")
+               if checkpoint_variant(p) == args.variant)
+        + DEFAULT_BASELINES[args.variant]
+    )
+    players = resolve_players(specs)
+
+    # --model: the focus set. Its checkpoints join the field even if the
+    # positional specs (or the auto default, on a run whose files landed after
+    # the glob) would not have picked them up.
+    focus: set[str] = set()
+    for spec in args.model or []:
+        ckpts = resolve_model(spec)
+        players.update(ckpts)
+        focus |= set(ckpts)
+
+    allowed = VARIANT_BASELINES[args.variant]
+    wrong = [n for n, spec in players.items()
+             if (spec not in allowed if spec in BASELINES
+                 else checkpoint_variant(spec) != args.variant)]
+    if wrong:
+        sys.exit(f"not {args.variant} players: {', '.join(sorted(wrong))} (see --variant)")
+
+    out = Path(args.out or DEFAULT_OUT[args.variant])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rows = read_rows(out) if out.exists() else []
+
+    if args.leaderboard_only:
+        board = print_leaderboard(rows, players)
+        if args.clearml:
+            task = start_ladder_task(args, players, 0)
+            report_ladder(task, board, players, out, args.variant, len(rows))
+            tracking.finish(task, None)
+        return
+
+    tasks = schedule(args, players, rows, focus, out)
 
     if args.dry_run:
         return

@@ -51,6 +51,7 @@ ENV_UPLOAD = "DEEPNASH_CLEARML_UPLOAD"
 
 DEFAULT_PROJECT = "deepnash-rbc"
 TASK_FILE = "clearml_task.json"
+VERSION_TAG = "version:"  # every training task carries version:<X.Y.Z>
 # record fields that are bookkeeping, not metrics
 _SKIP_KEYS = {"step", "iter", "type", "wall_s"}
 
@@ -269,7 +270,11 @@ def start_training(cfg: "Config", version: Optional[str] = None,
     Returns a :class:`NullTracker` when tracking is off. A run resumed in place
     (``train.resume`` set and this version already has a task) continues that
     task; anything else starts a new one and records its id in the version
-    folder."""
+    folder.
+
+    Under a queued run (scripts/clearml_run.py) a task is already current: it is
+    used as is, its editable ``run``/``overrides`` parameters are left alone, and
+    the resolved config goes to the ``config.json`` configuration object only."""
     if not enabled():
         return NullTracker()
     from .checkpoints import version_config_path, version_dir
@@ -281,21 +286,33 @@ def start_training(cfg: "Config", version: Optional[str] = None,
     project = f"{base_project()}/{variant}"
     upload = _truthy(ENV_UPLOAD)
 
-    continue_id = read_task_id(vdir) if cfg.train.resume else None
+    clearml = _clearml()
+    current = clearml.Task.current_task()
+    continue_id = read_task_id(vdir) if cfg.train.resume and current is None else None
     if kind is None:
         kind = ("fork" if cfg.train.fork_source
                 else "resume" if continue_id else "fresh")
     name = f"v{version}"
     if os.environ.get(ENV_NAME):
         name += f" {os.environ[ENV_NAME]}"
-    tags = [f"arch:{cfg.network.arch}", f"variant:{variant}", *env_tags()]
+    tags = [f"arch:{cfg.network.arch}", f"variant:{variant}",
+            f"{VERSION_TAG}{version}", *env_tags()]
     if kind != "resume":
         tags.append(kind)
     parent = os.environ.get(ENV_PARENT) or _fork_parent(cfg)
 
-    task = init_task(project, name, "training", tags, continue_id=continue_id,
-                     parent=parent, upload=upload)
-    if continue_id:
+    if current is not None:
+        task = current
+        task.add_tags(tags + (["resumed"] if kind == "resume" else []))
+        if upload and not task.output_uri:
+            task.output_uri = True
+    else:
+        task = init_task(project, name, "training", tags, continue_id=continue_id,
+                         parent=parent, upload=upload)
+    task.set_user_properties(version=version, variant=variant)
+    if current is not None:
+        write_task_id(vdir, task.id, project)
+    elif continue_id:
         try:
             task.add_tags([t for t in tags if t != "fresh"] + ["resumed"])
         except Exception as e:
@@ -304,15 +321,18 @@ def start_training(cfg: "Config", version: Optional[str] = None,
         write_task_id(vdir, task.id, project)
 
     # hyperparameters: one section per config dataclass (json round-trip turns
-    # tuples into lists so the UI shows plain values)
-    flat = json.loads(json.dumps(asdict(cfg)))
-    for section, values in flat.items():
-        task.connect(values, name=section)
+    # tuples into lists so the UI shows plain values). Not for queued runs:
+    # connect() would read back the stale values of the task it was cloned from.
+    if current is None:
+        flat = json.loads(json.dumps(asdict(cfg)))
+        for section, values in flat.items():
+            task.connect(values, name=section)
     cfg_path = Path(version_config_path(cfg.train.checkpoint_dir, version))
     if cfg_path.exists():
-        task.connect_configuration(cfg_path, name="config.json",
-                                   description="pinned v<version>/config.json")
-    print(f"[clearml] {'continuing' if continue_id else 'started'} task "
+        # write-only (connect_configuration would read a remote copy back)
+        task.set_configuration_object("config.json", config_text=cfg_path.read_text(),
+                                      description="pinned v<version>/config.json")
+    print(f"[clearml] {'continuing' if continue_id else 'using' if current else 'started'} task "
           f"{task.id} ({project} / {name})")
     return TrainingTracker(task, upload)
 

@@ -13,9 +13,22 @@ from functools import lru_cache
 from pathlib import Path
 
 
-@lru_cache(maxsize=1)
 def get_version() -> str:
-    """Return the project version, e.g. ``"0.2.0"`` (no leading ``v``)."""
+    """Return the project version, e.g. ``"0.2.0"`` (no leading ``v``).
+
+    ``DEEPNASH_VERSION`` overrides it: a queued ClearML run (scripts/clearml_run.py)
+    picks its version at start and must not rewrite pyproject.toml in the
+    agent's checkout. Checked on every call (not cached), since the run sets it
+    after the version was first read."""
+    import os
+
+    if os.environ.get("DEEPNASH_VERSION"):
+        return os.environ["DEEPNASH_VERSION"].lstrip("v")
+    return _project_version()
+
+
+@lru_cache(maxsize=1)
+def _project_version() -> str:
     for parent in Path(__file__).resolve().parents:
         pyproject = parent / "pyproject.toml"
         if pyproject.is_file():

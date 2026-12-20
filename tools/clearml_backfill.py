@@ -4,7 +4,9 @@
 For every version folder this creates a task in ``<project>/<variant>`` holding
 the pinned config.json (hyperparameters and configuration object), the metrics
 JSONL as scalars (train records thinned to every --every-th step; skill records
-all) and each checkpoint as a model registered by path. The task id is written
+all) and each checkpoint as a model, uploaded to the file server (so queued
+ladder and resume tasks can download it) or, with --no-upload, registered by
+its local path only. The task id is written
 to ``v<version>/clearml_task.json``, so a later resume continues the imported
 task and the ladder (``tournament.py --clearml``) reports Elo to it.
 
@@ -49,8 +51,11 @@ def checkpoint_step(path: Path) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def backfill(vdir: Path, every: int, dry_run: bool) -> str | None:
+def backfill(vdir: Path, every: int, dry_run: bool, upload: bool) -> str | None:
     from clearml import OutputModel, Task
+    from clearml.backend_api import Session
+
+    files_server = Session.get_files_server_host()
 
     version = vdir.name[1:]
     cfg_path = vdir / "config.json"
@@ -69,7 +74,9 @@ def backfill(vdir: Path, every: int, dry_run: bool) -> str | None:
     task = Task.create(project_name=project, task_name=f"v{version}",
                        task_type="training", detect_repository=False,
                        add_task_init_call=False)
-    task.set_tags([f"arch:{arch}", f"variant:{variant}", "backfill"])
+    task.set_tags([f"arch:{arch}", f"variant:{variant}", "backfill",
+                   f"{tracking.VERSION_TAG}{version}"])
+    task.set_user_properties(version=version, variant=variant)
     fork = cfg.get("train", {}).get("fork_source")
     if fork:
         parent = tracking.read_task_id(vdir.parent / fork.split("@", 1)[0])
@@ -94,7 +101,12 @@ def backfill(vdir: Path, every: int, dry_run: bool) -> str | None:
         step = checkpoint_step(path)
         model = OutputModel(task=task, name=path.name, framework="PyTorch",
                             tags=[f"step:{step}"])
-        model.update_weights(register_uri=path.resolve().as_uri(), iteration=step)
+        if upload:
+            model.update_weights(weights_filename=str(path), upload_uri=files_server,
+                                 iteration=step, auto_delete_file=False,
+                                 async_enable=False)
+        else:
+            model.update_weights(register_uri=path.resolve().as_uri(), iteration=step)
     task.flush(wait_for_uploads=True)
     task.mark_completed(force=True)
     tracking.write_task_id(vdir, task.id, project)
@@ -113,6 +125,9 @@ def main() -> None:
                     help="report every Nth train record (default 100)")
     ap.add_argument("--force", action="store_true",
                     help="import even if the folder already has a task")
+    ap.add_argument("--upload", action=argparse.BooleanOptionalAction, default=True,
+                    help="upload checkpoints to the file server (default); "
+                         "--no-upload registers their local path only")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -131,7 +146,7 @@ def main() -> None:
         if tracking.read_task_id(vdir) and not args.force:
             print(f"v{v}: already has a ClearML task, skipping (--force to redo)")
             continue
-        backfill(vdir, max(1, args.every), args.dry_run)
+        backfill(vdir, max(1, args.every), args.dry_run, args.upload)
 
 
 if __name__ == "__main__":
