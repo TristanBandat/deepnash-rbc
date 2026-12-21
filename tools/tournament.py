@@ -127,6 +127,9 @@ def _worker_init(players: dict, device: str, threshold: float, greedy: bool,
     import torch
     from deepnash_rbc.eval import _ensure_stockfish
 
+    # one thread per worker, as for the training actors: torch would otherwise
+    # start a thread per core in every worker and oversubscribe the machine
+    torch.set_num_threads(1)
     if any(spec in ENGINE_BASELINES for spec in players.values()):
         _ensure_stockfish()
     _WORKER.update(
