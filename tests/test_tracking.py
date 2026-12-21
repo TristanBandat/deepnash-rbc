@@ -142,6 +142,7 @@ def test_queued_tasks_tell_docker_agents_to_use_uv(monkeypatch):
     assert Q.docker_image() == "nvidia/cuda:12.8.0-base-ubuntu24.04"
 
     args = Q.docker_arguments()
+    assert not any(" " in a for a in args)  # the agent splits them at whitespace
     assert args[::2] == ["-e"] * (len(args) // 2)
     env = dict(a.split("=", 1) for a in args[1::2])
     assert env["CLEARML_AGENT_FORCE_UV"] == "1"

@@ -43,10 +43,12 @@ def docker_arguments() -> list[str]:
     """The agent settings of tools/clearml_agents.sh, as environment variables
     the agent inside the container reads (``CLEARML_AGENT__<path>``): install
     from ``uv.lock`` with the clearml extra."""
+    # no spaces: the agent splits its docker arguments at whitespace
+    extra = json.dumps(_EXTRA, separators=(",", ":"))
     env = {
         "CLEARML_AGENT_FORCE_UV": "1",
-        "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS": json.dumps(_EXTRA),
-        "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_RUN_EXTRA_ARGS": json.dumps(_EXTRA),
+        "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS": extra,
+        "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_RUN_EXTRA_ARGS": extra,
     }
     return [arg for key, value in env.items() for arg in ("-e", f"{key}={value}")]
 
