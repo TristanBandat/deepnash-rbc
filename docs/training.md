@@ -157,6 +157,7 @@ writes only to a temporary folder.
 | Key | Meaning |
 |---|---|
 | `overrides` alone | A new run, with `defaults` applied first |
+| `bump` | Which part of the version a new run raises: `minor` (default), `major` or `patch` |
 | `resume` | Continues a version in place |
 | `from` | Starts a new version from one checkpoint of another |
 | `tournament` | Rates each run when it is done. With `keep_top`, **deletes** all but its best checkpoints |
@@ -207,11 +208,16 @@ uv run --extra clearml python scripts/clearml_ladder.py --variant fow --model v0
 
 Each run of the sweep file becomes a task. Its `run` and `overrides` parameters
 can be edited in the web interface, so a task can be cloned, changed and queued
-again. A queued run gets the next version that no task on the server has, and
+again. A queued run gets its version when a worker starts it: the largest
+version on the server, raised by the run's `bump`. It also
 uploads its checkpoints to the ClearML file server. A resume or fork downloads
 its starting checkpoint from there. With a `tournament` section, each finished
 run queues its tournament on `cpu`, which then keeps only its best `keep_top`
 checkpoints.
+
+Give short test runs, such as a 2000-step check of a new configuration before
+a sweep, `"bump": "patch"` and no `tournament` section. They then get
+versions like v0.83.1, and the minor versions stay for real runs.
 
 Before the first queued tournament, put the existing results on the server once
 with `tools/tournament.py --variant fow --leaderboard-only --clearml`. Put the
