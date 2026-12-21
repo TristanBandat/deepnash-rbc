@@ -182,22 +182,32 @@ def init_task(project: str, name: str, task_type: str, tags: Iterable[str] = (),
 
 
 def finish(task, exc: Optional[BaseException]) -> None:
-    """Mark ``task`` completed / stopped / failed from how its run ended."""
-    try:
-        if exc is None:
-            task.mark_completed()
-        elif isinstance(exc, KeyboardInterrupt):
-            task.mark_stopped(force=True)
-        else:
-            task.mark_failed(status_reason=f"{type(exc).__name__}: {exc}"[:255],
-                             force=True)
-    except Exception as e:
-        _warn("setting the final status", e)
+    """Close ``task`` and mark it completed / stopped / failed from how its run
+    ended.
+
+    The status is set only after ``close()``: for the process's own task,
+    ``close()`` sets the status itself (completed, unless the interpreter is
+    already exiting with an exception), and while the task is open the SDK
+    takes a status change as a user abort. So setting failed first was
+    overwritten with completed, depending on timing."""
+    task_id = task.id
     try:
         task.flush(wait_for_uploads=True)
         task.close()
     except Exception as e:
         _warn("close", e)
+    try:
+        closed = _clearml().Task.get_task(task_id=task_id)
+        if exc is None:
+            if closed.get_status() != "completed":
+                closed.mark_completed(force=True)
+        elif isinstance(exc, KeyboardInterrupt):
+            closed.mark_stopped(force=True)
+        else:
+            closed.mark_failed(status_reason=f"{type(exc).__name__}: {exc}"[:255],
+                               force=True)
+    except Exception as e:
+        _warn("setting the final status", e)
 
 
 # ------------------------------------------------------------ training runs

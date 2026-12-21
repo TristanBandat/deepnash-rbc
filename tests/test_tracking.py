@@ -147,3 +147,56 @@ def test_queued_tasks_tell_docker_agents_to_use_uv(monkeypatch):
     assert env["CLEARML_AGENT_FORCE_UV"] == "1"
     assert json.loads(env["CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS"]) \
         == ["--extra", "clearml"]
+
+
+class _StatusTask:
+    """A task on the server: what was done to it, in order."""
+
+    def __init__(self, calls: list, status: str = "in_progress"):
+        self.id = "t1"
+        self.calls = calls
+        self.status = status
+
+    def flush(self, wait_for_uploads=False):
+        self.calls.append("flush")
+
+    def close(self):
+        self.calls.append("close")
+        self.status = "completed"  # what Task.close() does to the process's task
+
+    def get_status(self):
+        return self.status
+
+    def mark_completed(self, force=False):
+        self.calls.append("completed")
+        self.status = "completed"
+
+    def mark_stopped(self, force=False):
+        self.calls.append("stopped")
+        self.status = "stopped"
+
+    def mark_failed(self, status_reason="", force=False):
+        self.calls.append(f"failed: {status_reason}")
+        self.status = "failed"
+
+
+@pytest.mark.parametrize("exc, last, status", [
+    (None, "close", "completed"),
+    (KeyboardInterrupt(), "stopped", "stopped"),
+    (RuntimeError("out of memory"), "failed: RuntimeError: out of memory", "failed"),
+])
+def test_finish_sets_the_status_after_close(monkeypatch, exc, last, status):
+    calls: list = []
+    task = _StatusTask(calls)
+
+    class _Task:
+        @staticmethod
+        def get_task(task_id):
+            assert task_id == "t1"
+            return task
+
+    monkeypatch.setattr(tracking, "_clearml", lambda: type("M", (), {"Task": _Task}))
+    tracking.finish(task, exc)
+    assert calls[:2] == ["flush", "close"]
+    assert calls[-1] == last
+    assert task.status == status
