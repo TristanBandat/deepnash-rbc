@@ -1,0 +1,175 @@
+{
+  "_comment": "Bigger mixers on Fog of War, LSTM and xLSTM. Compare against v0.76.0 (LSTM 128x2) and v0.77.0 (xLSTM 128x2, one sLSTM block), both lr 1e-4, the recipe pinned here. Two levers from the thesis (ch. 7 and 9). TOKEN: 'flatten' feeds the whole frame map to the mixer instead of its mean, so a wide mixer gets wide input; 'square' gives every square its own memory and its own FiLM. CAPACITY: 256x4 and 512x4/6, after the RBC GRU result that one doubling bought speed but not a higher peak. xLSTM in three stacks: mLSTM only, mixed, sLSTM only. Every xLSTM here acts with the recurrent step (network.xlstm_step), at constant cost per move. Cheap and most telling runs first. The square xLSTM runs cap learner frames, since each frame is 64 tokens. sLSTM only stops at 60k: its sequential sLSTM loop costs about 8x the LSTM learner time, as all-sLSTM v0.51.0 on RBC did (80k). One seed; a second only for the best two or three.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 1,
+    "network.arch": "resnet",
+    "network.channels": 128,
+    "network.blocks": 6,
+    "network.enc_blocks": 4,
+    "network.value_hidden": 128,
+    "network.mixer_dim": 128,
+    "network.mixer_layers": 2,
+    "network.max_seq": 512,
+    "network.nhead": 4,
+    "rnad.eta": 0.5,
+    "rnad.lr": 0.0001,
+    "rnad.lr_schedule": "constant",
+    "rnad.iteration_steps": 1000,
+    "rnad.neurd_clip": 2.5,
+    "rnad.full_action_neurd": true,
+    "rnad.gamma": 1.0,
+    "rnad.rho_clip": 1.0,
+    "rnad.c_clip": 1.0,
+    "rnad.value_coef": 1.0,
+    "rnad.grad_clip": 10.0,
+    "rnad.amp": true,
+    "train.total_iters": 120000,
+    "train.batch_trajectories": 32,
+    "train.buffer_capacity": 4096,
+    "train.checkpoint_every": 10000,
+    "train.async_actors": 16,
+    "train.drain_per_cycle": 64,
+    "train.traj_queue_size": 256,
+    "train.weight_broadcast_every": 20,
+    "train.fow_max_turns": 300,
+    "train.eval_every": 0,
+    "network.token": "mean",
+    "network.square_dim": 64,
+    "network.square_global": true,
+    "network.square_readout_blocks": 1,
+    "network.xlstm_step": "recurrent",
+    "network.xlstm_slstm_at": [
+      1
+    ],
+    "network.xlstm_conv_kernel": 4,
+    "train.seed": 0
+  },
+  "runs": [
+    {
+      "name": "fow-lstm-flat-d256-L4-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "lstm",
+        "network.token": "flatten",
+        "network.mixer_dim": 256,
+        "network.mixer_layers": 4
+      }
+    },
+    {
+      "name": "fow-lstm-sq64-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "lstm",
+        "network.token": "square"
+      }
+    },
+    {
+      "name": "fow-xlstm-mlstm-flat-d256-L4-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "xlstm",
+        "network.token": "flatten",
+        "network.mixer_dim": 256,
+        "network.mixer_layers": 4,
+        "network.xlstm_slstm_at": []
+      }
+    },
+    {
+      "name": "fow-xlstm-mlstm-sq64-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.xlstm_slstm_at": [],
+        "train.max_batch_frames": 6000
+      }
+    },
+    {
+      "name": "fow-lstm-flat-d512-L4-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "lstm",
+        "network.token": "flatten",
+        "network.mixer_dim": 512,
+        "network.mixer_layers": 4
+      }
+    },
+    {
+      "name": "fow-xlstm-mlstm-flat-d512-L6-h8-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "xlstm",
+        "network.token": "flatten",
+        "network.mixer_dim": 512,
+        "network.mixer_layers": 6,
+        "network.nhead": 8,
+        "network.xlstm_slstm_at": []
+      }
+    },
+    {
+      "name": "fow-lstm-sq128-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "lstm",
+        "network.token": "square",
+        "network.square_dim": 128
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-flat-d256-L4-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "xlstm",
+        "network.token": "flatten",
+        "network.mixer_dim": 256,
+        "network.mixer_layers": 4,
+        "network.xlstm_slstm_at": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "train.max_batch_frames": 6000
+      }
+    },
+    {
+      "name": "fow-xlstm-slstm-flat-d256-L4-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.arch": "xlstm",
+        "network.token": "flatten",
+        "network.mixer_dim": 256,
+        "network.mixer_layers": 4,
+        "network.xlstm_slstm_at": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "train.total_iters": 60000
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
