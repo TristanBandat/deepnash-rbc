@@ -201,3 +201,15 @@ def test_finish_sets_the_status_after_close(monkeypatch, exc, last, status):
     assert calls[:2] == ["flush", "close"]
     assert calls[-1] == last
     assert task.status == status
+
+
+def test_queued_tasks_clone_over_https(monkeypatch):
+    from deepnash_rbc import clearml_queue as Q
+
+    monkeypatch.delenv("DEEPNASH_CLEARML_KEEP_SSH", raising=False)
+    https = "https://github.com/TristanBandat/deepnash-rbc.git"
+    assert Q.https_url("git@github.com:TristanBandat/deepnash-rbc.git") == https
+    assert Q.https_url("ssh://git@github.com/TristanBandat/deepnash-rbc.git") == https
+    assert Q.https_url(https) == https
+    monkeypatch.setenv("DEEPNASH_CLEARML_KEEP_SSH", "1")
+    assert Q.https_url("git@github.com:a/b.git") == "git@github.com:a/b.git"

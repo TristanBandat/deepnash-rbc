@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -58,13 +59,23 @@ def _git(*args: str) -> str:
                           capture_output=True).stdout.strip()
 
 
+def https_url(repo: str) -> str:
+    """``git@host:owner/repo.git`` (or ``ssh://git@host/...``) as an HTTPS
+    URL. The repository is public, so an agent without an SSH key for GitHub
+    can still clone it; set ``DEEPNASH_CLEARML_KEEP_SSH=1`` to keep SSH."""
+    if os.environ.get("DEEPNASH_CLEARML_KEEP_SSH", "").strip() in {"1", "true"}:
+        return repo
+    m = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+)$", repo)
+    return f"https://{m.group(1)}/{m.group(2)}" if m else repo
+
+
 def git_source(allow_dirty: bool = False) -> dict:
     """Repository URL, branch, commit (and uncommitted diff with
     ``allow_dirty``) of this checkout, for a task the agent can reproduce."""
     commit = _git("rev-parse", "HEAD")
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     remote = _git("config", f"branch.{branch}.remote") if branch != "HEAD" else ""
-    repo = _git("remote", "get-url", remote or "origin")
+    repo = https_url(_git("remote", "get-url", remote or "origin"))
     if not _git("branch", "-r", "--contains", commit):
         raise SystemExit(
             f"commit {commit[:8]} is not on any remote branch, so the agent cannot "
