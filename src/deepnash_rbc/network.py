@@ -19,7 +19,7 @@ import math
 import torch
 import torch.nn as nn
 
-from .config import NetworkConfig, EncodingConfig
+from .config import NetworkConfig, EncodingConfig, check_network
 from .encoding.moves import MOVE_PLANES
 
 
@@ -142,11 +142,12 @@ class _RecurrentMixer(nn.Module):
         out, new_state = self.rnn(tok.unsqueeze(0), state)  # [1,B,D]
         return out.squeeze(0), new_state
 
-    def step_batched(self, tok: torch.Tensor, states: list):
-        # states are per-game h (GRU) or (h, c) (LSTM), each [layers, 1, D];
+    def step_batched(self, tok: torch.Tensor, states: list, rows: int = 1):
+        # states are per-game h (GRU) or (h, c) (LSTM), each [layers, rows, D];
+        # rows is 1 for a frame token and 64 for square tokens (one per square).
         # None at game start, which nn.RNN treats as zeros -- so we materialize
         # the zeros explicitly and concatenate along the batch axis.
-        blank = tok.new_zeros(self.layers, 1, self.dim)
+        blank = tok.new_zeros(self.layers, rows, self.dim)
         if self.is_lstm:
             h = torch.cat([blank if s is None else s[0] for s in states], dim=1)
             c = torch.cat([blank if s is None else s[1] for s in states], dim=1)
@@ -157,10 +158,10 @@ class _RecurrentMixer(nn.Module):
         if self.is_lstm:
             new_states = [
                 (h.contiguous(), c.contiguous())
-                for h, c in zip(new[0].split(1, dim=1), new[1].split(1, dim=1))
+                for h, c in zip(new[0].split(rows, dim=1), new[1].split(rows, dim=1))
             ]
         else:
-            new_states = [h.contiguous() for h in new.split(1, dim=1)]
+            new_states = [h.contiguous() for h in new.split(rows, dim=1)]
         return out.squeeze(0), new_states
 
 
@@ -243,7 +244,8 @@ class _TransformerMixer(nn.Module):
         out = self.enc(x, mask=self._causal_mask(t, buf.device))
         return out[-1], buf  # last position is the current step's context
 
-    def step_batched(self, tok: torch.Tensor, states: list):
+    def step_batched(self, tok: torch.Tensor, states: list, rows: int = 1):
+        assert rows == 1, "prefix mixers take one token per frame"
         buf, lengths = _pad_token_buffers(tok, states)
         t = buf.shape[0]
         assert t <= self.max_seq, f"sequence length {t} exceeds max_seq {self.max_seq}"
@@ -258,27 +260,28 @@ class _TransformerMixer(nn.Module):
 # The NX-AI vanilla sLSTM forward is a sequential Python time-loop; its pointwise
 # runs ``if torch.all(n == 0.0):`` every step, which forces a device->host sync on
 # every timestep of the GPU learner (~T stalls per sequence). The step-0 branch is
-# the *only* place it differs, and it is fully determined by position: the initial
-# n is 0 (step 0) and n = fgate*n + igate is strictly > 0 afterwards (igate =
-# min(exp(.), 1) > 0). So selecting the branch from a Python ``first`` flag is
-# provably identical output with no per-step sync. We patch only the training
-# ``slstm_forward`` (the GPU learner loop); the CPU-actor ``slstm_forward_step`` is
-# left untouched (no GPU sync there, and train==act parity is preserved because the
-# patched forward stays bit-identical to the original forward).
+# the *only* place it differs: the initial n is 0 and n = fgate*n + igate is
+# strictly > 0 afterwards (igate = min(exp(.), 1) > 0). So choosing the branch per
+# element with ``torch.where(n == 0, ...)`` gives the same output with no sync.
+# It is per element rather than by position because the recurrent xLSTM acting
+# step (``_XLSTMRecurrentMixer``) runs this forward one step at a time from a
+# carried, non-zero state, and batches games that have just started with games
+# that have not. For a whole sequence from a zero state, as the learner and the
+# prefix replay run it, the output is bit-identical to the original.
 _SLSTM_NOSYNC_INSTALLED = False
 
 
-def _slstm_pointwise_nosync(Wx, Ry, b, states, first):
-    """Bit-identical reimplementation of xlstm's vanilla ``slstm_forward_pointwise``
-    that picks the step-0 branch from the Python ``first`` flag instead of the
-    ``torch.all(n == 0.0)`` GPU reduction (which syncs). Same ops, same order."""
+def _slstm_pointwise_nosync(Wx, Ry, b, states):
+    """Reimplementation of xlstm's vanilla ``slstm_forward_pointwise`` that picks
+    the zero-state branch per element instead of with the ``torch.all(n == 0.0)``
+    GPU reduction (which syncs). Same ops, same order."""
     from torch.nn.functional import logsigmoid
 
     raw = Wx + Ry + b
     y, c, n, m = torch.unbind(states.view(4, states.shape[1], -1), dim=0)
     iraw, fraw, zraw, oraw = torch.unbind(raw.view(raw.shape[0], 4, -1), dim=1)
     logfplusm = m + logsigmoid(fraw)
-    mnew = iraw if first else torch.max(iraw, logfplusm)
+    mnew = torch.where(n == 0.0, iraw, torch.max(iraw, logfplusm))
     ogate = torch.sigmoid(oraw)
     igate = torch.minimum(torch.exp(iraw - mnew), torch.ones_like(iraw))
     fgate = torch.minimum(torch.exp(logfplusm - mnew), torch.ones_like(iraw))
@@ -330,7 +333,7 @@ def _slstm_forward_nosync(x, states, R, b, pointwise_forward, constants={}):
             .reshape(batch_dim, -1)
         )
         sdtype = states.dtype
-        states, gates = _slstm_pointwise_nosync(Wx_t, Ry, b, states, first=(i == 0))
+        states, gates = _slstm_pointwise_nosync(Wx_t, Ry, b, states)
         states = states.to(dtype=sdtype)
         g[i] = gates
         states_all[:, i + 1] = states
@@ -420,7 +423,8 @@ class _XLSTMMixer(nn.Module):
         out = self.stack(buf.transpose(0, 1)).transpose(0, 1)
         return out[-1], buf
 
-    def step_batched(self, tok: torch.Tensor, states: list):
+    def step_batched(self, tok: torch.Tensor, states: list, rows: int = 1):
+        assert rows == 1, "prefix mixers take one token per frame"
         buf, lengths = _pad_token_buffers(tok, states)
         t = buf.shape[0]
         assert t <= self.max_seq, f"sequence length {t} exceeds max_seq {self.max_seq}"
@@ -428,6 +432,91 @@ class _XLSTMMixer(nn.Module):
         ctx = torch.stack([out[n - 1, i] for i, n in enumerate(lengths)])
         new_states = [buf[:n, i: i + 1].clone() for i, n in enumerate(lengths)]
         return ctx, new_states
+
+
+# --- recurrent xLSTM state trees --------------------------------------------
+# ``xLSTMBlockStack.step`` returns its state as {"block_i": {name: leaf}}, where a
+# leaf is a tensor, a tuple of tensors or None. The name says where the batch
+# axis is: sLSTM states are [num_states, B, H], while the mLSTM (c, n, m) and the
+# conv1d window put the batch first.
+
+
+def _xlstm_batch_dim(key) -> int:
+    return 1 if key == "slstm_state" else 0
+
+
+def _tree_map(fn, tree, key=None):
+    """``fn(tensor, key)`` on every tensor of a state tree; ``key`` is the name of
+    the innermost dict entry the tensor sits under."""
+    if tree is None:
+        return None
+    if isinstance(tree, dict):
+        return {k: _tree_map(fn, v, k) for k, v in tree.items()}
+    if isinstance(tree, (tuple, list)):
+        return type(tree)(_tree_map(fn, v, key) for v in tree)
+    return fn(tree, key)
+
+
+def _tree_cat(trees: list, key=None):
+    """Concatenate state trees of the same structure along each batch axis."""
+    first = trees[0]
+    if first is None:
+        return None
+    if isinstance(first, dict):
+        return {k: _tree_cat([t[k] for t in trees], k) for k in first}
+    if isinstance(first, (tuple, list)):
+        return type(first)(_tree_cat([t[i] for t in trees], key) for i in range(len(first)))
+    return torch.cat(trees, dim=_xlstm_batch_dim(key))
+
+
+def _tree_split(tree, games: int, rows: int) -> list:
+    """Split a batched state tree into ``games`` trees of ``rows`` rows each."""
+    return [
+        _tree_map(
+            lambda t, k, i=i: t.narrow(_xlstm_batch_dim(k), i * rows, rows).contiguous(),
+            tree,
+        )
+        for i in range(games)
+    ]
+
+
+class _XLSTMRecurrentMixer(_XLSTMMixer):
+    """xLSTM stack trained in parallel but acted with its recurrent ``step``.
+
+    ``_XLSTMMixer`` replays the whole token prefix at every acting step, which
+    costs O(T) per step and O(T^2) per game: affordable for a small stack and one
+    token per frame, not for a wide stack or 64 square tokens over a 300-turn Fog
+    of War game. This mixer carries the stack's own recurrent state instead (the
+    mLSTM matrix memory, the sLSTM cell and the causal conv window), so a step
+    costs the same at move 1 and move 300.
+
+    The parallel mLSTM form the learner trains with and the recurrent form used
+    here are the same function but not the same float operations, so acting
+    matches training to float tolerance, not bit for bit
+    (``tests/test_temporal_tokens.py`` pins the tolerance).
+    """
+
+    state_is_prefix = False
+
+    def step(self, tok: torch.Tensor, state):
+        # xLSTMBlockStack.step writes into the dict it is given and the conv1d
+        # step shifts its window in place, so hand it a copy: the caller's state
+        # must stay valid.
+        state = _tree_map(lambda t, _k: t.clone(), state)
+        out, new_state = self.stack.step(tok.unsqueeze(1), state)  # [B,1,D]
+        return out[:, 0], new_state
+
+    def step_batched(self, tok: torch.Tensor, states: list, rows: int = 1):
+        # A game that has not started has state None. The stack's own start state
+        # is all zeros (mLSTM c/n/m, sLSTM states, conv window), so a started
+        # game's tree filled with zeros stands in for it exactly.
+        started = next((s for s in states if s is not None), None)
+        batch = None
+        if started is not None:
+            blank = _tree_map(lambda t, _k: torch.zeros_like(t), started)
+            batch = _tree_cat([blank if s is None else s for s in states])
+        out, new = self.stack.step(tok.unsqueeze(1), batch)  # cat made fresh tensors
+        return out[:, 0], _tree_split(new, len(states), rows)
 
 
 class TemporalNet(nn.Module):
@@ -438,7 +527,13 @@ class TemporalNet(nn.Module):
         f = enc.frame_channels
         c = net.channels
         d = net.mixer_dim
-        self.c, self.d = c, d
+        self.token = net.token
+        self.square = net.token == "square"
+        # the mixer's width: one token of D per frame, or one of square_dim per square
+        md = net.square_dim if self.square else d
+        # tokens per frame, which is how many mixer rows one game occupies
+        self.rows = 64 if self.square else 1
+        self.c, self.d = c, md
 
         # per-frame encoder (shared; applied to every frame independently)
         self.stem = nn.Sequential(
@@ -447,24 +542,43 @@ class TemporalNet(nn.Module):
             nn.ReLU(inplace=True),
         )
         self.enc_blocks = nn.Sequential(*[ResidualBlockGN(c) for _ in range(net.enc_blocks)])
-        self.token_proj = nn.Linear(c, d)
+
+        # frame map -> token(s); see _encode
+        if net.token == "mean":
+            self.token_proj = nn.Linear(c, d)
+        elif net.token == "flatten":
+            self.token_proj = nn.Linear(c * 64, d)
+        else:
+            self.square_proj = nn.Conv2d(c, md, 1)
+            # which square a token is: the mixer weights are shared across squares
+            self.square_emb = nn.Parameter(torch.randn(64, md) * 0.02)
+            self.global_proj = nn.Linear(c, md) if net.square_global else None
 
         # temporal mixer over tokens
         if net.arch in ("gru", "lstm"):
-            self.mixer = _RecurrentMixer(d, net.mixer_layers, net.arch)
+            self.mixer = _RecurrentMixer(md, net.mixer_layers, net.arch)
         elif net.arch == "xlstm":
-            self.mixer = _XLSTMMixer(
-                d, net.mixer_layers, net.nhead, net.max_seq,
+            xlstm_cls = _XLSTMRecurrentMixer if net.xlstm_step == "recurrent" else _XLSTMMixer
+            self.mixer = xlstm_cls(
+                md, net.mixer_layers, net.nhead, net.max_seq,
                 net.xlstm_slstm_at, net.xlstm_conv_kernel,
             )
         else:
-            self.mixer = _TransformerMixer(d, net.nhead, net.mixer_layers, net.max_seq)
+            self.mixer = _TransformerMixer(md, net.nhead, net.mixer_layers, net.max_seq)
         # does a step's cost grow with the move number? batched acting needs to
         # know, so it can group games by prefix length instead of padding them
         self.state_is_prefix = self.mixer.state_is_prefix
 
-        # FiLM: context -> per-channel (gamma, beta)
-        self.film = nn.Linear(d, 2 * c)
+        # FiLM: context -> (gamma, beta). Per channel from a frame context; per
+        # channel *and square* from square contexts, after a few residual blocks
+        # that let each square's memory see its neighbours' within the step.
+        if self.square:
+            self.readout = nn.Sequential(
+                *[ResidualBlockGN(md) for _ in range(net.square_readout_blocks)]
+            )
+            self.film_sq = nn.Conv2d(md, 2 * c, 1)
+        else:
+            self.film = nn.Linear(d, 2 * c)
 
         # heads (own params; same design as DeepNashNet but GroupNorm not BatchNorm)
         self.value_conv = nn.Sequential(
@@ -480,12 +594,26 @@ class TemporalNet(nn.Module):
 
     # -- shared pieces -------------------------------------------------------
     def _encode(self, frames: torch.Tensor):
-        # frames: [M, F, 8, 8] -> map [M, C, 8, 8], token [M, D]
+        # frames: [M, F, 8, 8] -> map [M, C, 8, 8] and token [M, D] (mean,
+        # flatten) or tokens [M, 64, square_dim] (square, in a1..h8 order)
         h = self.enc_blocks(self.stem(frames))
-        tok = self.token_proj(h.mean(dim=(2, 3)))
+        if self.token == "mean":
+            tok = self.token_proj(h.mean(dim=(2, 3)))
+        elif self.token == "flatten":
+            tok = self.token_proj(h.flatten(1))
+        else:
+            tok = self.square_proj(h).flatten(2).transpose(1, 2) + self.square_emb
+            if self.global_proj is not None:
+                tok = tok + self.global_proj(h.mean(dim=(2, 3))).unsqueeze(1)
         return h, tok
 
     def _apply_film(self, spatial: torch.Tensor, ctx: torch.Tensor) -> torch.Tensor:
+        if self.square:
+            # spatial: [M, C, 8, 8]; ctx: [M, 64, square_dim]
+            m = ctx.shape[0]
+            cmap = self.readout(ctx.transpose(1, 2).reshape(m, self.d, 8, 8))
+            gamma, beta = self.film_sq(cmap).chunk(2, dim=1)  # [M, C, 8, 8] each
+            return spatial * (1 + gamma) + beta
         # spatial: [..., C, 8, 8]; ctx: [..., D]
         gamma, beta = self.film(ctx).chunk(2, dim=-1)  # [..., C] each
         gamma = gamma.unsqueeze(-1).unsqueeze(-1)
@@ -507,10 +635,18 @@ class TemporalNet(nn.Module):
         # seq: [T, B, F, 8, 8]; mask (valid): [T, B] bool
         t, b = seq.shape[0], seq.shape[1]
         spatial, tok = self._encode(seq.reshape(t * b, *seq.shape[2:]))
-        tok = tok.view(t, b, self.d)
-        ctx = self.mixer.sequence(tok, mask)  # [T, B, D] (causal)
-        spatial = spatial.view(t, b, self.c, 8, 8)
-        fused = self._apply_film(spatial, ctx).reshape(t * b, self.c, 8, 8)
+        if self.square:
+            # every square of every game is its own sequence for the mixer:
+            # [T*B, 64, d] -> [T, B*64, d], and the mask follows its game
+            tok = tok.reshape(t, b * 64, self.d)
+            sq_mask = mask.unsqueeze(-1).expand(t, b, 64).reshape(t, b * 64)
+            ctx = self.mixer.sequence(tok, sq_mask).reshape(t * b, 64, self.d)
+            fused = self._apply_film(spatial, ctx)
+        else:
+            tok = tok.view(t, b, self.d)
+            ctx = self.mixer.sequence(tok, mask)  # [T, B, D] (causal)
+            spatial = spatial.view(t, b, self.c, 8, 8)
+            fused = self._apply_film(spatial, ctx).reshape(t * b, self.c, 8, 8)
         value, sense_logits, move_logits = self._heads(fused)
         return (
             value.view(t, b),
@@ -519,10 +655,18 @@ class TemporalNet(nn.Module):
         )
 
     # -- acting entry (one frame + carried state) ----------------------------
+    def _mix_step(self, tok: torch.Tensor, step_fn):
+        # square tokens [B, 64, d] go through the mixer as B*64 rows
+        if not self.square:
+            return step_fn(tok)
+        b = tok.shape[0]
+        ctx, new = step_fn(tok.reshape(b * 64, self.d))
+        return ctx.reshape(b, 64, self.d), new
+
     def step(self, frame: torch.Tensor, state):
         # frame: [B, F, 8, 8] (B is 1 at acting time)
         spatial, tok = self._encode(frame)
-        ctx, new_state = self.mixer.step(tok, state)  # [B, D]
+        ctx, new_state = self._mix_step(tok, lambda x: self.mixer.step(x, state))
         fused = self._apply_film(spatial, ctx)  # [B, C, 8, 8]
         value, sense_logits, move_logits = self._heads(fused)
         return value, sense_logits, move_logits, new_state
@@ -536,10 +680,12 @@ class TemporalNet(nn.Module):
         state per game, letting an actor process interleave several games behind
         a single batched forward (see ``infer.InferenceBatcher``). The mixers are
         causal, so batching ragged game lengths by padding is exact, not an
-        approximation -- ``tests/test_step_batched.py`` pins that against ``step``.
+        approximation -- ``tests/test_batched_actor.py`` pins that against ``step``.
         """
         spatial, tok = self._encode(frames)
-        ctx, new_states = self.mixer.step_batched(tok, states)  # [B, D]
+        ctx, new_states = self._mix_step(
+            tok, lambda x: self.mixer.step_batched(x, states, self.rows)
+        )
         fused = self._apply_film(spatial, ctx)  # [B, C, 8, 8]
         value, sense_logits, move_logits = self._heads(fused)
         return value, sense_logits, move_logits, new_states
@@ -553,6 +699,7 @@ def make_net(enc: EncodingConfig, net: NetworkConfig) -> nn.Module:
     streaming-state :class:`TemporalNet`, whose mixer is chosen by the same
     ``arch`` string.
     """
+    check_network(net)
     if net.arch == "resnet":
         return DeepNashNet(enc, net)
     if net.arch in ("gru", "lstm", "transformer", "xlstm"):

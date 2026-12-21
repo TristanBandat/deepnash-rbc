@@ -56,6 +56,22 @@ class NetworkConfig:
     # [mLSTM, sLSTM] stack. Kept as a tuple so it is sweepable via train_campaign.
     xlstm_slstm_at: tuple = (1,)
     xlstm_conv_kernel: int = 4  # causal conv1d kernel inside the xLSTM blocks (paper default)
+    # How an xLSTM acts: "prefix" re-runs the stack over the game so far at every
+    # step (exactly the training forward, but O(T^2) per game); "recurrent" carries
+    # the stack's own state, at constant cost per step and float-tolerance parity.
+    # The default stays "prefix" so the runs pinned before this knob act as before.
+    xlstm_step: str = "prefix"  # prefix | recurrent
+    # --- what the temporal mixer sees (temporal archs) ---
+    # "mean": the frame map averaged over the squares, then Linear(C -> mixer_dim).
+    # "flatten": the whole frame map, Linear(C*64 -> mixer_dim), so square detail
+    #   reaches the mixer. FiLM back into the map stays per channel in both.
+    # "square": one token per square (square_dim wide, plus a square embedding); the
+    #   mixer runs over each square's history with weights shared across squares,
+    #   and FiLM comes back per channel and square. mixer_dim is unused then.
+    token: str = "mean"  # mean | flatten | square
+    square_dim: int = 64  # width of a square token and of the mixer in "square"
+    square_global: bool = True  # add the projected mean frame token to every square token
+    square_readout_blocks: int = 1  # residual blocks over the square context map
 
 
 @dataclass
@@ -237,6 +253,27 @@ class Config:
     train: TrainConfig = field(default_factory=TrainConfig)
 
 
+def check_network(net: NetworkConfig) -> None:
+    """Reject combinations of the temporal knobs that cannot be built."""
+    if net.token not in ("mean", "flatten", "square"):
+        raise ValueError(f"unknown network.token {net.token!r} "
+                         "(expected one of: mean, flatten, square)")
+    if net.xlstm_step not in ("prefix", "recurrent"):
+        raise ValueError(f"unknown network.xlstm_step {net.xlstm_step!r} "
+                         "(expected one of: prefix, recurrent)")
+    if net.arch == "resnet" and net.token != "mean":
+        raise ValueError("network.token applies to the temporal archs, not resnet")
+    if net.token == "square":
+        # 64 tokens per frame: the prefix mixers would replay 64x the tokens at
+        # every acting step, so only the constant-cost recurrent ones are allowed
+        if net.arch not in ("gru", "lstm", "xlstm"):
+            raise ValueError(
+                f"network.token 'square' needs arch gru, lstm or xlstm, not {net.arch!r}")
+        if net.arch == "xlstm" and net.xlstm_step != "recurrent":
+            raise ValueError(
+                "network.token 'square' with xlstm needs network.xlstm_step 'recurrent'")
+
+
 def apply_variant(cfg: Config) -> Config:
     """Make the fields that depend on ``encoding.variant`` consistent with it.
 
@@ -246,6 +283,7 @@ def apply_variant(cfg: Config) -> Config:
         raise ValueError(f"unknown encoding.variant {variant!r} "
                          f"(expected one of: {', '.join(VARIANTS)})")
     cfg.encoding.frame_channels = VARIANTS[variant]
+    check_network(cfg.network)
     if variant == "fow":
         if cfg.train.eval_opponents == TrainConfig().eval_opponents:
             cfg.train.eval_opponents = ("random", "attacker", "stockfish")
