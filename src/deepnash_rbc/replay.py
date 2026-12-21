@@ -20,7 +20,7 @@ from __future__ import annotations
 import random
 import threading
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 
@@ -47,6 +47,10 @@ class Trajectory:
     # shared by every Step whose history window covers that turn.
     frames: List[np.ndarray] = field(default_factory=list)
     z: float = 0.0  # terminal return from this player's perspective (+1/-1/0)
+    # how the game ended ("king_capture", "turn_limit", ...) and whether this
+    # player had white; only for the game statistics in the training metrics
+    end: str = ""
+    white: Optional[bool] = None
 
     def add(self, step: Step) -> None:
         self.steps.append(step)
