@@ -2,7 +2,7 @@
 
 The vanilla NX-AI sLSTM forward runs ``if torch.all(n == 0.0):`` on every
 timestep, forcing a device->host sync each step of the GPU learner loop.
-``network._slstm_forward_nosync`` selects that step-0 branch from a Python flag
+``network._slstm_forward_nosync`` selects that branch per element with torch.where
 instead (see the rationale in network.py). This script proves the replacement
 produces *identical* numbers -- not merely close -- at three levels:
 

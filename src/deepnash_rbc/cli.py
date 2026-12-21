@@ -157,8 +157,8 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         "streaming-state models that ignore --history. Shape/arch-locked to existing "
         "checkpoints, so "
         "bump the version in pyproject.toml when switching. Default: config value. "
-        "Temporal knobs (mixer_dim, mixer_layers, enc_blocks, nhead, max_seq) are set "
-        "via --set network.<field>=<value>.",
+        "Temporal knobs (mixer_dim, mixer_layers, enc_blocks, nhead, max_seq, token, "
+        "square_dim, xlstm_step, ...) are set via --set network.<field>=<value>.",
     )
     p.add_argument(
         "--set",
