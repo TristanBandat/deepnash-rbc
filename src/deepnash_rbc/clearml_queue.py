@@ -11,6 +11,11 @@ environment variables of the container (:func:`docker_arguments`), so it needs
 no ``agent`` section in its own ``clearml.conf``. An agent without Docker
 ignores both.
 
+tools/stockfish is in Git LFS, which the agent does not fetch, so its clone
+holds only the pointer file. The container instead downloads the same binary
+from the official Stockfish release, checks its sha256 against the LFS object
+and points ``STOCKFISH_EXECUTABLE`` at it (:func:`docker_setup_script`).
+
 The commit must be on the git remote, since that is where the agent clones
 from. :func:`git_source` checks this, so a task never points at code the agent
 cannot fetch.
@@ -35,6 +40,13 @@ ENV_DOCKER = "DEEPNASH_CLEARML_DOCKER"
 DOCKER_IMAGE = "python:3.12-bookworm"  # the version in .python-version
 _EXTRA = ["--extra", "clearml"]
 
+# the official release of tools/stockfish/stockfish-ubuntu-x86-64-bmi2; the
+# hash is the file's Git LFS oid, so both are the same binary
+STOCKFISH_URL = ("https://github.com/official-stockfish/Stockfish/releases/"
+                 "download/sf_18/stockfish-ubuntu-x86-64-bmi2.tar")
+STOCKFISH_SHA256 = "11f054ee524fb08b8a8914f91dc4b78136100a9b02978e4c4234deed25695a3e"
+STOCKFISH_PATH = "/opt/stockfish/stockfish"
+
 
 def docker_image() -> str:
     return os.environ.get(ENV_DOCKER) or DOCKER_IMAGE
@@ -55,8 +67,21 @@ def docker_arguments() -> list[str]:
         # mounts /root/.cache/pip from its disk, so downloads are kept.
         "UV_CACHE_DIR": "/root/.cache/pip/uv",
         "UV_LINK_MODE": "copy",  # cache and venv are on different filesystems
+        "STOCKFISH_EXECUTABLE": STOCKFISH_PATH,  # see docker_setup_script
     }
     return [arg for key, value in env.items() for arg in ("-e", f"{key}={value}")]
+
+
+def docker_setup_script() -> list[str]:
+    """Shell lines the container runs before the agent: install Stockfish at
+    :data:`STOCKFISH_PATH` unless the binary's hash does not match, in which
+    case games against it fail instead of using a different engine."""
+    tmp = "/tmp/stockfish/stockfish-ubuntu-x86-64-bmi2"
+    return [
+        f"[ -x {STOCKFISH_PATH} ] || (curl -fsSL {STOCKFISH_URL} | tar -x -C /tmp"
+        f" && sha256sum {tmp} | grep -q {STOCKFISH_SHA256}"
+        f" && mkdir -p {Path(STOCKFISH_PATH).parent} && mv {tmp} {STOCKFISH_PATH})",
+    ]
 
 
 def _git(*args: str) -> str:
@@ -118,7 +143,8 @@ def create_and_enqueue(project: str, name: str, script: str, params: dict,
     if source.get("diff"):
         task.set_script(diff=source["diff"])
     task.set_base_docker(docker_image=docker_image(),
-                         docker_arguments=docker_arguments())
+                         docker_arguments=docker_arguments(),
+                         docker_setup_bash_script=docker_setup_script())
     task.set_parameters_as_dict(params)
     task.set_tags(sorted(set(tags)))
     if parent:

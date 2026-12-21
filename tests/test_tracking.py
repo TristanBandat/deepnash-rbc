@@ -133,6 +133,24 @@ def test_training_tracker_survives_server_errors(capsys):
     assert capsys.readouterr().err.count("[clearml]") == 1
 
 
+def test_queued_tasks_install_the_checked_stockfish():
+    from deepnash_rbc import clearml_queue as Q
+
+    args = Q.docker_arguments()
+    assert f"STOCKFISH_EXECUTABLE={Q.STOCKFISH_PATH}" in args
+    (line,) = Q.docker_setup_script()
+    assert Q.STOCKFISH_URL in line and Q.STOCKFISH_SHA256 in line
+    assert "'" not in line and '"' not in line  # the agent embeds it in its own shell
+    # the hash is the Git LFS oid of the binary in the repository
+    lfs = (Q.ROOT / "tools/stockfish/stockfish-ubuntu-x86-64-bmi2").read_bytes()[:200]
+    if lfs.startswith(b"version https://git-lfs"):
+        assert Q.STOCKFISH_SHA256.encode() in lfs
+    else:
+        import hashlib
+        path = Q.ROOT / "tools/stockfish/stockfish-ubuntu-x86-64-bmi2"
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == Q.STOCKFISH_SHA256
+
+
 def test_queued_tasks_tell_docker_agents_to_use_uv(monkeypatch):
     from deepnash_rbc import clearml_queue as Q
 
