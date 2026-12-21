@@ -34,7 +34,10 @@ import json
 import math
 import os
 import sys
+import time
+from collections import deque
 from dataclasses import asdict
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, Optional
 
@@ -210,6 +213,88 @@ def finish(task, exc: Optional[BaseException]) -> None:
         _warn("setting the final status", e)
 
 
+# ---------------------------------------------------------------- progress
+def format_duration(seconds: float) -> str:
+    """``3d 4h``, ``5h 07m`` or ``12m``: what a person wants to read."""
+    minutes = int(round(seconds / 60))
+    days, minutes = divmod(minutes, 24 * 60)
+    hours, minutes = divmod(minutes, 60)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes:02d}m"
+    return f"{minutes}m"
+
+
+class ProgressReporter:
+    """Progress (0-100) and a time estimate for a task, from a count of work done.
+
+    The task gets ``set_progress`` and the user properties ``progress`` (done of
+    total), ``rate`` (per second, in ``unit``), ``eta`` (time left, readable),
+    ``eta_s`` (seconds left) and ``eta_at`` (local time of the machine doing the
+    work). They can be shown as columns of the task table, and
+    ``tools/clearml_eta.py`` reads them for the whole queue.
+
+    The rate is measured over the last ``window`` seconds, so a slow start or a
+    pause (``train.idle_schedule``) stops counting once it is that far back. The
+    task is written at most every ``every_s`` seconds, and once more at the end.
+    """
+
+    def __init__(self, task, total: int, unit: str = "steps", window: float = 900.0,
+                 every_s: float = 60.0, clock=time.monotonic, now=datetime.now):
+        self.task = task
+        self.total = max(1, int(total))
+        self.unit = unit
+        self.window = window
+        self.every_s = every_s
+        self.clock = clock
+        self.now = now
+        self.samples: deque = deque()
+        self.last_write: Optional[float] = None
+        self._broken = False
+
+    def rate(self) -> Optional[float]:
+        if len(self.samples) < 2:
+            return None
+        (t0, d0), (t1, d1) = self.samples[0], self.samples[-1]
+        if t1 <= t0 or d1 <= d0:
+            return None
+        return (d1 - d0) / (t1 - t0)
+
+    def update(self, done: int) -> None:
+        if self._broken:
+            return
+        t = self.clock()
+        self.samples.append((t, done))
+        # keep one sample at or beyond the window edge, so the window is full
+        while len(self.samples) > 2 and self.samples[1][0] <= t - self.window:
+            self.samples.popleft()
+        finished = done >= self.total
+        if (self.last_write is not None and t - self.last_write < self.every_s
+                and not finished):
+            return
+        self.last_write = t
+        props = {"progress": f"{done}/{self.total}"}
+        rate = self.rate()
+        if finished:
+            props.update(eta="0m", eta_s="0")
+        elif rate:
+            left = (self.total - done) / rate
+            props.update(
+                rate=f"{rate:.3g} {self.unit}/s",
+                eta=format_duration(left),
+                eta_s=str(int(left)),
+                eta_at=(self.now().astimezone() + timedelta(seconds=left))
+                .strftime("%Y-%m-%d %H:%M %Z"),
+            )
+        try:
+            self.task.set_progress(int(min(100, max(0, done * 100 // self.total))))
+            self.task.set_user_properties(**props)
+        except Exception as e:  # tracking must never stop the work
+            self._broken = True
+            _warn("reporting progress (no more progress this run)", e)
+
+
 # ------------------------------------------------------------ training runs
 class NullTracker:
     """Does nothing; used when tracking is off."""
@@ -227,17 +312,20 @@ class NullTracker:
 
 
 class TrainingTracker(NullTracker):
-    def __init__(self, task, upload: bool):
+    def __init__(self, task, upload: bool, total_steps: int = 0):
         self.task = task
         self.logger = task.get_logger()
         self.upload = upload
         self.every = train_every()
+        self.progress = ProgressReporter(task, total_steps) if total_steps else None
         self._broken = False
 
     def log_metrics(self, record: dict) -> None:
+        step = record_step(record) or 0
+        if self.progress is not None and record.get("type") == "train":
+            self.progress.update(step)
         if self._broken or not should_report(record, self.every):
             return
-        step = record_step(record) or 0
         try:
             for title, series, value in scalars_from_record(record):
                 self.logger.report_scalar(title, series, value, iteration=step)
@@ -344,7 +432,7 @@ def start_training(cfg: "Config", version: Optional[str] = None,
                                       description="pinned v<version>/config.json")
     print(f"[clearml] {'continuing' if continue_id else 'using' if current else 'started'} task "
           f"{task.id} ({project} / {name})")
-    return TrainingTracker(task, upload)
+    return TrainingTracker(task, upload, total_steps=cfg.train.total_iters)
 
 
 # --------------------------------------------------------------- ladder runs

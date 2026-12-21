@@ -488,6 +488,8 @@ def main():
 
 def _play(args, tasks, players, rows, out, task) -> list[dict]:
     logger = task.get_logger() if task is not None else None
+    progress = (tracking.ProgressReporter(task, len(tasks), unit="games")
+                if task is not None and tasks else None)
     errors = 0
     if tasks:
         ctx = mp.get_context("spawn")
@@ -501,6 +503,8 @@ def _play(args, tasks, players, rows, out, task) -> list[dict]:
                 fh.flush()
                 rows.append(row)
                 errors += row["winner"] == "error"
+                if progress is not None:
+                    progress.update(i)
                 if logger is not None and (i % 10 == 0 or i == len(tasks)):
                     logger.report_scalar("progress", "games", i, iteration=i)
                     logger.report_scalar("progress", "errors", errors, iteration=i)
