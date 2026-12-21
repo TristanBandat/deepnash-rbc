@@ -55,7 +55,7 @@ from .cli import config_from_args
 from .config import Config, apply_variant
 from .eval import evaluate
 from .infer import InferenceBatcher, play_games_forever, resolve_batch_size
-from .metrics import MetricsLogger, resume_metrics
+from .metrics import GameStats, MetricsLogger, resume_metrics
 from .network import make_net
 from .replay import ReplayBuffer
 from .rnad.trainer import CollatedBatch, RNaDLearner
@@ -64,6 +64,8 @@ from .selfplay import play_one_game
 from . import tracking
 from .train import resolve_device
 from .weights import WeightBus
+
+GAME_STATS_EVERY = 100  # learner steps between game statistics in the metrics
 
 
 # -- checkpoint resume -------------------------------------------------------
@@ -312,6 +314,7 @@ def run_async(cfg: Config | None = None) -> None:
     last: Dict = {}
     last_log = 0.0
     games_seen = start_games_seen  # cumulative across resumes (see checkpoint save)
+    game_stats = GameStats()
     warmup_start = time.time()
     # Sticky bottom progress bar; all in-loop logging goes through tqdm.write so it
     # scrolls above the bar instead of mangling it. Disabled off a TTY (redirected
@@ -335,7 +338,9 @@ def run_async(cfg: Config | None = None) -> None:
             drained = 0
             while drained < cfg.train.drain_per_cycle:
                 try:
-                    buffer.add(traj_q.get_nowait())
+                    traj = traj_q.get_nowait()
+                    buffer.add(traj)
+                    game_stats.add(traj)
                     drained += 1
                     games_seen += 1
                 except queue.Empty:
@@ -364,8 +369,11 @@ def run_async(cfg: Config | None = None) -> None:
             if stats:
                 last = stats
                 step = last["steps"]
+                # game statistics every GAME_STATS_EVERY steps keep the JSONL small
+                games = game_stats.summary() if step % GAME_STATS_EVERY == 0 else {}
                 metrics.log({"step": step, "type": "train", "drained": drained,
-                             "games_seen": games_seen, "buffer": len(buffer), **last})
+                             "games_seen": games_seen, "buffer": len(buffer), **last,
+                             **games})
                 pbar.update(step - pbar.n)  # advance bar to the current step
 
             # 4) broadcast fresh weights to actors

@@ -22,6 +22,49 @@ from typing import Dict
 import torch
 
 
+class GameStats:
+    """How the latest self-play games went, for the training metrics.
+
+    Over the last ``window`` trajectories (two per game): ``game_len`` is the
+    mean number of decisions per player, ``game_len_max`` the longest;
+    ``end_<reason>`` the share of games that ended that way (``turn_limit`` is a
+    game cut off by ``train.fow_max_turns``); ``white_win``, ``black_win`` and
+    ``draw`` the outcome shares, from the white player's trajectories.
+
+    Short games are expected as the agents learn to capture kings, but games
+    that keep shrinking while the ladder does not improve point to self-play
+    exploiting itself, and they leave the sequence models few late positions.
+    """
+
+    def __init__(self, window: int = 1024):
+        from collections import deque
+
+        self.games = deque(maxlen=window)
+
+    def add(self, traj) -> None:
+        self.games.append((len(traj), getattr(traj, "end", ""), traj.z,
+                           getattr(traj, "white", None)))
+
+    def summary(self) -> Dict[str, float]:
+        if not self.games:
+            return {}
+        n = len(self.games)
+        lengths = [g[0] for g in self.games]
+        out = {"game_len": sum(lengths) / n, "game_len_max": float(max(lengths))}
+        ends: Dict[str, int] = {}
+        for _, end, _, _ in self.games:
+            if end:
+                ends[end] = ends.get(end, 0) + 1
+        for end, count in sorted(ends.items()):
+            out[f"end_{end}"] = count / n
+        white = [g[2] for g in self.games if g[3] is True]
+        if white:
+            out["white_win"] = sum(z > 0 for z in white) / len(white)
+            out["black_win"] = sum(z < 0 for z in white) / len(white)
+            out["draw"] = sum(z == 0 for z in white) / len(white)
+        return out
+
+
 class MetricsLogger:
     def __init__(self, path: str, resume_wall_s: float = 0.0, tracker=None):
         self.path = path

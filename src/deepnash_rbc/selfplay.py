@@ -39,18 +39,27 @@ def play_one_game(net: DeepNashNet, device: torch.device, cfg: Config) -> List[T
     except Exception as e:  # a bot error forfeits; skip the game's data
         print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
         return []
-    return [white.trajectory, black.trajectory]
+    reason = game.get_win_reason()
+    return _mark([white.trajectory, black.trajectory],
+                 reason.name.lower() if reason is not None else "draw")
 
 
 def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajectory]:
     players = [FowPlayer(net, device, history=cfg.encoding.history,
                          sample=cfg.train.selfplay_sample) for _ in range(2)]
     try:
-        play_fow_game(*players, max_turns=cfg.train.fow_max_turns)
+        game = play_fow_game(*players, max_turns=cfg.train.fow_max_turns)
     except Exception as e:  # as above: skip the game's data
         print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
         return []
-    return [p.trajectory for p in players]
+    return _mark([p.trajectory for p in players], game.reason or "")
+
+
+def _mark(trajectories: List[Trajectory], end: str) -> List[Trajectory]:
+    """Note how the game ended and who had white, for the game statistics."""
+    for traj, white in zip(trajectories, (True, False)):
+        traj.end, traj.white = end, white
+    return trajectories
 
 
 def collect(net: DeepNashNet, device: torch.device, cfg: Config, n_games: int) -> List[Trajectory]:
