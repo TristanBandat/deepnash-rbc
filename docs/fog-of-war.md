@@ -17,6 +17,7 @@ Two [campaigns](training.md#campaigns) are prepared:
 |---|---|---|
 | `sweep_fow_resnet.json` | 10 | Do the ResNet findings from RBC hold here? η 0.5 or 0.2; 8, 16 or 32 frames |
 | `sweep_fow_lstm.json` | 8 | LSTM and xLSTM, each with two learning rates |
+| `sweep_fow_bigger_mixer.json` | 10 | Does a bigger memory, or one per square, play better? LSTM and xLSTM (mLSTM only, mixed, sLSTM only) |
 
 Checkpoints know which game they were trained on. The two games have separate
 ladders, and a checkpoint is refused on the wrong one.

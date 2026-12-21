@@ -23,6 +23,12 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `mixer_dim`, `mixer_layers` | 128, 2 | Size of their memory |
 | `nhead` | 4 | Attention heads (`transformer`, `xlstm`) |
 | `max_seq` | 512 | Longest game in decisions (`transformer`, `xlstm`) |
+| `token` | `mean` | What their memory sees: `mean`, `flatten` or `square`. See [training](training.md#what-the-memory-sees) |
+| `square_dim` | 64 | Width of each square's memory (`token` `square`) |
+| `square_global` | true | Also give each square the averaged map (`token` `square`) |
+| `square_readout_blocks` | 1 | Residual blocks over the squares' memories before they reach the board (`token` `square`) |
+| `xlstm_slstm_at` | `[1]` | Which xLSTM blocks are sLSTM; the rest are mLSTM |
+| `xlstm_step` | `prefix` | How an xLSTM plays: `prefix` (replays the game) or `recurrent` (keeps its state) |
 
 ## `rnad`
 
