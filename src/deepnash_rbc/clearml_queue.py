@@ -50,6 +50,11 @@ def docker_arguments() -> list[str]:
         "CLEARML_AGENT_FORCE_UV": "1",
         "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS": extra,
         "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_RUN_EXTRA_ARGS": extra,
+        # Without it the agent points uv's cache at its venvs folder, which holds
+        # the checkout, and uv refuses a project inside its cache. The agent
+        # mounts /root/.cache/pip from its disk, so downloads are kept.
+        "UV_CACHE_DIR": "/root/.cache/pip/uv",
+        "UV_LINK_MODE": "copy",  # cache and venv are on different filesystems
     }
     return [arg for key, value in env.items() for arg in ("-e", f"{key}={value}")]
 

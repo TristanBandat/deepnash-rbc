@@ -146,6 +146,7 @@ def test_queued_tasks_tell_docker_agents_to_use_uv(monkeypatch):
     assert args[::2] == ["-e"] * (len(args) // 2)
     env = dict(a.split("=", 1) for a in args[1::2])
     assert env["CLEARML_AGENT_FORCE_UV"] == "1"
+    assert env["UV_CACHE_DIR"].startswith("/root/.cache/")
     assert json.loads(env["CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS"]) \
         == ["--extra", "clearml"]
 
