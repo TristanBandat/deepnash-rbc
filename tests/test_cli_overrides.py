@@ -54,3 +54,17 @@ def test_set_overrides_named_flag():
 def test_set_rejects_bad_specs(bad):
     with pytest.raises(ValueError):
         config_from_args(["--set", bad])
+
+
+def test_set_checkpoint_dir_moves_the_metrics_too():
+    """A run into a scratch folder must not append to the real version's metrics."""
+    from deepnash_rbc.checkpoints import metrics_path
+
+    cfg = config_from_args(["--set", "train.checkpoint_dir=/tmp/scratch"])
+    assert cfg.train.metrics_path == metrics_path("/tmp/scratch")
+    cfg = config_from_args(["--set", "train.checkpoint_dir=/tmp/scratch",
+                            "--set", "train.metrics_path=/tmp/m.jsonl"])
+    assert cfg.train.metrics_path == "/tmp/m.jsonl"
+    cfg = config_from_args(["--metrics-path", "/tmp/m2.jsonl",
+                            "--set", "train.checkpoint_dir=/tmp/scratch"])
+    assert cfg.train.metrics_path == "/tmp/m2.jsonl"

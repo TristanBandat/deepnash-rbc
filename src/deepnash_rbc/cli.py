@@ -331,5 +331,12 @@ def config_from_args(argv: list[str] | None = None, prog: str | None = None) -> 
     # Generic overrides last so they win over the named flags above.
     if args.overrides:
         _apply_overrides(cfg, args.overrides)
+        # --set train.checkpoint_dir=... moves the metrics too, unless the
+        # metrics path was given itself; otherwise a run into a scratch folder
+        # appends to the real version's metrics file
+        explicit = args.metrics_path is not None or any(
+            o.split("=", 1)[0].strip() == "train.metrics_path" for o in args.overrides)
+        if not explicit:
+            cfg.train.metrics_path = metrics_path(cfg.train.checkpoint_dir)
 
     return apply_variant(cfg)
