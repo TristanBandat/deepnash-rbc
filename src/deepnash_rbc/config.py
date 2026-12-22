@@ -296,7 +296,8 @@ def apply_variant(cfg: Config) -> Config:
     if variant == "fow":
         if not 0.0 <= cfg.train.fow_opening_share <= 1.0:
             raise ValueError("train.fow_opening_share must be between 0 and 1")
-        if not 1 <= cfg.train.fow_opening_moves < cfg.train.fow_max_turns:
+        if (cfg.train.fow_opening_share > 0 and not cfg.train.fow_opening_file
+                and not 1 <= cfg.train.fow_opening_moves < cfg.train.fow_max_turns):
             raise ValueError("train.fow_opening_moves must be at least 1 and below "
                              "train.fow_max_turns")
         if cfg.train.eval_opponents == TrainConfig().eval_opponents:

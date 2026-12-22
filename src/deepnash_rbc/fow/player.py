@@ -30,6 +30,8 @@ class FowPlayer(PolicyMixin):
     def watch(self, obs: Observation) -> None:
         """A turn whose move is already decided: history for later, not a Step."""
         self.encoder.observe(obs)
+        if self._is_temporal:
+            self._forward()  # only to advance the state
         self._commit()
 
     def choose_move(self, obs: Observation) -> chess.Move:

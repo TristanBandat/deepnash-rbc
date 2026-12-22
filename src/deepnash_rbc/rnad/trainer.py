@@ -248,7 +248,7 @@ class RNaDLearner:
         less padded compute than the single oversized batch it replaces.
         """
         budget = int(self.cfg.train.max_batch_frames or 0)
-        lengths = col.lengths
+        lengths = [t.context + n for t, n in zip(col.trajectories, col.lengths)]
         if budget <= 0 or self.arch == "resnet" or len(lengths) <= 1:
             return [col]
         if max(lengths) * len(lengths) <= budget:
@@ -369,14 +369,17 @@ class RNaDLearner:
         # ``lengths`` exactly as _vtrace_fast does, so a step's forward output and
         # its v-trace target land at the same position; the caller gathers the
         # [Tmax,B,*] head outputs back to flat [N,*] via out = y[rows, cols].
+        # A trajectory's context frames (an opening) come first in its column: the
+        # mixer reads them, but no (row, col) points at their outputs.
         device = self.device
         cur = col.cur.to(device, non_blocking=True).float()        # [N, F, 8, 8]
         lengths = col.lengths
         B = len(lengths)
-        Tmax = max(lengths)
+        context = [t.context for t in col.trajectories]
+        Tmax = max(k + L for k, L in zip(context, lengths))
         r_list, c_list = [], []
-        for b, L in enumerate(lengths):                             # left-aligned
-            r_list.append(np.arange(L, dtype=np.int64))
+        for b, (k, L) in enumerate(zip(context, lengths)):          # left-aligned
+            r_list.append(np.arange(k, k + L, dtype=np.int64))
             c_list.append(np.full(L, b, dtype=np.int64))
         rows = torch.from_numpy(np.concatenate(r_list)).to(device)
         cols = torch.from_numpy(np.concatenate(c_list)).to(device)
@@ -385,6 +388,12 @@ class RNaDLearner:
         seq[rows, cols] = cur                                       # cur is in flat (glob) order
         valid = torch.zeros((Tmax, B), dtype=torch.bool, device=device)
         valid[rows, cols] = True
+        if any(context):
+            ctx = np.stack([f for t, k in zip(col.trajectories, context) for f in t.frames[:k]])
+            ctx_rows = torch.from_numpy(np.concatenate([np.arange(k) for k in context])).to(device)
+            ctx_cols = torch.from_numpy(np.repeat(np.arange(B), context)).to(device)
+            seq[ctx_rows, ctx_cols] = torch.from_numpy(ctx).to(device).float()
+            valid[ctx_rows, ctx_cols] = True
         heads = col.heads.to(device)
         actions = col.actions.to(device)
         behavior_logp = col.behavior_logp.to(device)

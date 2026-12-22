@@ -55,6 +55,12 @@ class Trajectory:
     def add(self, step: Step) -> None:
         self.steps.append(step)
 
+    @property
+    def context(self) -> int:
+        """Committed frames before the first decision: the moves of an opening that
+        was already decided (see fow.play). The nets see them, nothing trains on them."""
+        return self.steps[0].turn if self.steps else 0
+
     def __len__(self) -> int:
         return len(self.steps)
 
@@ -104,7 +110,7 @@ class ReplayBuffer:
         # subset. Trimming after the sort would instead always drop the longest
         # games, which is exactly the bias this must not introduce.
         del cand[: k % n]
-        cand.sort(key=len)
+        cand.sort(key=lambda t: t.context + len(t))  # what the learner pads
         start = random.randrange(len(cand) // n) * n
         return cand[start: start + n]
 

@@ -143,6 +143,8 @@ def test_budget_off_is_a_no_op():
 # -- length-bucketed sampling ------------------------------------------------
 class _StubTraj:
     """The buffer only ever asks a trajectory for its length."""
+    context = 0
+
 
     def __init__(self, n: int):
         self.n = n

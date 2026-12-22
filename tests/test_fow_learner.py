@@ -163,6 +163,40 @@ def test_learner_rebuilds_the_stacks_the_actor_saw_after_an_opening():
         assert torch.equal(stacks.float(), torch.cat(seen[i::2]))
 
 
+@pytest.mark.parametrize("arch, extra", [
+    ("lstm", {}), ("lstm", {"token": "square"}), ("transformer", {}), ("xlstm", {}),
+    ("xlstm", {"token": "square", "xlstm_step": "recurrent"}),
+])
+@pytest.mark.parametrize("budget", [0, 30])
+def test_sequence_learner_sees_the_opening_the_actor_saw(arch, extra, budget):
+    if arch == "xlstm":
+        pytest.importorskip("xlstm")
+    cfg = tiny(arch)
+    for k, v in extra.items():
+        setattr(cfg.network, k, v)
+    cfg.train.fow_opening_share, cfg.train.fow_opening_moves = 0.7, 6
+    cfg.train.max_batch_frames = budget
+    random.seed(0)
+    torch.manual_seed(0)
+    net = make_net(cfg.encoding, cfg.network).eval()
+    trajs = collect(net, CPU, cfg, 4)
+    assert {t.context > 0 for t in trajs} == {True, False}
+    learner = RNaDLearner(cfg, net, CPU)
+    net.eval()
+    parts = learner._split_for_budget(learner.collate(trajs))
+    assert (len(parts) > 1) == (budget > 0)
+    for part in parts:
+        seq, valid, (rows, cols), _, actions, logp, legals = learner._to_device_seq(part)
+        assert len(rows) == sum(part.lengths)
+        assert int(valid.sum()) == sum(len(t.frames) for t in part.trajectories)
+        with torch.no_grad():
+            moves = net(seq, valid)[2][rows, cols]
+        for logits, action, seen, legal in zip(moves, actions, logp, legals):
+            legal = torch.from_numpy(legal)
+            again = logits[legal].log_softmax(0)[legal == action]
+            assert float(again) == pytest.approx(float(seen), abs=1e-4)
+
+
 @pytest.mark.parametrize("arch", ["resnet", "lstm"])
 def test_learner_accepts_random_openings(arch):
     cfg = tiny(arch)
@@ -174,6 +208,7 @@ def test_learner_accepts_random_openings(arch):
 @pytest.mark.parametrize("field, value", [("fow_opening_share", 1.5), ("fow_opening_moves", 0)])
 def test_opening_settings_are_checked(field, value):
     cfg = tiny()
+    cfg.train.fow_opening_share = 0.5
     setattr(cfg.train, field, value)
     with pytest.raises(ValueError, match=field):
         apply_variant(cfg)
