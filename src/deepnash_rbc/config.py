@@ -61,6 +61,11 @@ class NetworkConfig:
     # the stack's own state, at constant cost per step and float-tolerance parity.
     # The default stays "prefix" so the runs pinned before this knob act as before.
     xlstm_step: str = "prefix"  # prefix | recurrent
+    # What runs the sLSTM blocks on a GPU: "vanilla" is the package's PyTorch loop over
+    # the steps, "cuda" our kernels that run the loop on the GPU (slstm_cuda.py). Same
+    # weights and function, so a checkpoint loads under either; "cuda" stays in float32
+    # under amp, where "vanilla" rounds its state to bf16. On a CPU both are "vanilla".
+    xlstm_slstm_backend: str = "vanilla"  # vanilla | cuda
     # --- what the temporal mixer sees (temporal archs) ---
     # "mean": the frame map averaged over the squares, then Linear(C -> mixer_dim).
     # "flatten": the whole frame map, Linear(C*64 -> mixer_dim), so square detail
@@ -270,6 +275,9 @@ def check_network(net: NetworkConfig) -> None:
     if net.xlstm_step not in ("prefix", "recurrent"):
         raise ValueError(f"unknown network.xlstm_step {net.xlstm_step!r} "
                          "(expected one of: prefix, recurrent)")
+    if net.xlstm_slstm_backend not in ("vanilla", "cuda"):
+        raise ValueError(f"unknown network.xlstm_slstm_backend {net.xlstm_slstm_backend!r} "
+                         "(expected one of: vanilla, cuda)")
     if net.arch == "resnet" and net.token != "mean":
         raise ValueError("network.token applies to the temporal archs, not resnet")
     if net.token == "square":

@@ -359,7 +359,8 @@ def _build_xlstm_stack(dim, num_blocks, num_heads, max_seq, slstm_at, conv_kerne
     import cost. The xlstm package touches ``torch.utils.cpp_extension`` at import
     time whenever CUDA is visible (to locate the sLSTM CUDA kernel), which raises if
     CUDA_HOME is unset -- so set a harmless placeholder first. We never compile the
-    kernel: the sLSTM ``backend="vanilla"`` (pure-PyTorch) path keeps the forward
+    package's kernel (slstm_cuda.py has our own, which run on the GPU for
+    ``xlstm_slstm_backend="cuda"``): the sLSTM ``backend="vanilla"`` (pure-PyTorch) path keeps the forward
     deterministic and CPU-runnable, preserving the train==act / fast==legacy
     guarantees; the placeholder is only consulted by the (unused) CUDA compiler.
     """
@@ -563,6 +564,10 @@ class TemporalNet(nn.Module):
                 md, net.mixer_layers, net.nhead, net.max_seq,
                 net.xlstm_slstm_at, net.xlstm_conv_kernel,
             )
+            if net.xlstm_slstm_backend == "cuda":
+                from .slstm_cuda import use_cuda_kernels
+
+                use_cuda_kernels(self.mixer.stack)
         else:
             self.mixer = _TransformerMixer(md, net.nhead, net.mixer_layers, net.max_seq)
         # does a step's cost grow with the move number? batched acting needs to

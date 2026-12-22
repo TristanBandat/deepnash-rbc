@@ -42,6 +42,7 @@
     "network.xlstm_slstm_at": [
       1
     ],
+    "network.xlstm_slstm_backend": "cuda",
     "network.xlstm_conv_kernel": 4,
     "train.seed": 0
   },

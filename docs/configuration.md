@@ -28,6 +28,7 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `square_global` | true | Also give each square the averaged map (`token` `square`) |
 | `square_readout_blocks` | 1 | Residual blocks over the squares' memories before they reach the board (`token` `square`) |
 | `xlstm_slstm_at` | `[1]` | Which xLSTM blocks are sLSTM; the rest are mLSTM |
+| `xlstm_slstm_backend` | `vanilla` | What runs sLSTM blocks on a GPU: `vanilla` (PyTorch, slow) or `cuda` (own kernels, much faster). Checkpoints work with both |
 | `xlstm_step` | `prefix` | How an xLSTM plays: `prefix` (replays the game) or `recurrent` (keeps its state) |
 
 ## `rnad`
