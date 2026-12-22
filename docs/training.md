@@ -219,6 +219,9 @@ Give short test runs, such as a 2000-step check of a new configuration before
 a sweep, `"bump": "patch"` and no `tournament` section. They then get
 versions like v0.83.1, and the minor versions stay for real runs.
 
+The SpiraTec ClearML installation also has a project *Queue status* with the
+progress and the expected finish time of the whole `gpu` queue.
+
 Before the first queued tournament, put the existing results on the server once
 with `tools/tournament.py --variant fow --leaderboard-only --clearml`. Put the
 existing checkpoints there with `tools/clearml_backfill.py`.

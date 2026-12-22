@@ -35,6 +35,7 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +67,18 @@ def run_params(run: "C.Run", tcfg: dict | None, ladder_queue: str) -> dict:
     }
 
 
+def fresh_config(run: "C.Run") -> str | None:
+    """The full config of a fresh run as JSON, defaults included. The queue status
+    page forecasts a waiting run from it; the run itself replaces it with its
+    pinned config. A resume or fork inherits its source's config instead."""
+    if run.resume or run.fork_from:
+        return None
+    from deepnash_rbc.cli import config_from_args
+
+    cfg = config_from_args(C.set_args(run.overrides or {}), prog="clearml_run")
+    return json.dumps(asdict(cfg), indent=2)
+
+
 def run_variant(run: "C.Run") -> str:
     v = (run.overrides or {}).get("encoding.variant")
     if v:
@@ -94,7 +107,8 @@ def enqueue(args) -> None:
             print(f"{run.name}: {kind} -> {project} ({len(params['overrides'])} overrides)")
             continue
         tid = Q.create_and_enqueue(project, f"queued {run.name}", SCRIPT, params,
-                                   args.queue, source, "training", tags + [kind])
+                                   args.queue, source, "training", tags + [kind],
+                                   config=fresh_config(run))
         print(f"{run.name}: task {tid} -> queue {args.queue}")
 
 

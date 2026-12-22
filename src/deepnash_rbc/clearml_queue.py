@@ -130,10 +130,11 @@ def current_source() -> dict:
 
 def create_and_enqueue(project: str, name: str, script: str, params: dict,
                        queue: Optional[str], source: dict, task_type: str,
-                       tags: list[str], parent: Optional[str] = None) -> str:
+                       tags: list[str], parent: Optional[str] = None,
+                       config: Optional[str] = None) -> str:
     """A draft task that runs ``script`` (repo-relative) at ``source`` with
     ``params`` (``{section: {key: value}}``); enqueued unless ``queue`` is
-    None. Returns its id."""
+    None. ``config`` is stored as the task's ``config.json``. Returns its id."""
     clearml = tracking._clearml()
     task = clearml.Task.create(
         project_name=project, task_name=name, task_type=task_type,
@@ -149,6 +150,9 @@ def create_and_enqueue(project: str, name: str, script: str, params: dict,
     task.set_tags(sorted(set(tags)))
     if parent:
         task.set_parent(parent)
+    if config:
+        task.set_configuration_object("config.json", config_text=config,
+                                      description="config the run will start with")
     if queue:
         clearml.Task.enqueue(task, queue_name=queue)
     return task.id

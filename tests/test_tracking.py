@@ -232,3 +232,18 @@ def test_queued_tasks_clone_over_https(monkeypatch):
     assert Q.https_url(https) == https
     monkeypatch.setenv("DEEPNASH_CLEARML_KEEP_SSH", "1")
     assert Q.https_url("git@github.com:a/b.git") == "git@github.com:a/b.git"
+
+
+def test_queued_fresh_run_carries_its_full_config(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent.parent / "scripts"))
+    import clearml_run
+    import train_campaign as C
+
+    run = C.Run(name="x", bump="patch", overrides={"network.arch": "lstm"})
+    cfg = json.loads(clearml_run.fresh_config(run))
+    assert cfg["network"]["arch"] == "lstm"
+    assert cfg["train"]["total_iters"] == Config().train.total_iters
+    fork = C.Run(name="y", bump="patch", overrides={}, fork_from="v0.77.0@80000")
+    assert clearml_run.fresh_config(fork) is None
