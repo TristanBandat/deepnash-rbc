@@ -1,5 +1,5 @@
 {
-  "_comment": "Bigger mixers on Fog of War, LSTM and xLSTM. Compare against v0.76.0 (LSTM 128x2) and v0.77.0 (xLSTM 128x2, one sLSTM block), both lr 1e-4, the recipe pinned here. Two levers from the thesis (ch. 7 and 9). TOKEN: 'flatten' feeds the whole frame map to the mixer instead of its mean, so a wide mixer gets wide input; 'square' gives every square its own memory and its own FiLM. CAPACITY: 256x4 and 512x4/6, after the RBC GRU result that one doubling bought speed but not a higher peak. xLSTM in three stacks: mLSTM only, mixed, sLSTM only. Every xLSTM here acts with the recurrent step (network.xlstm_step), at constant cost per move. Cheap and most telling runs first. The square xLSTM runs cap learner frames, since each frame is 64 tokens. The two square xLSTM runs stop at 60k: the mixed square test (v0.82.0) learned at about 1.4 steps/s on the L40S, so 120k would take about a day. sLSTM only stops at 60k too: its sequential sLSTM loop costs about 8x the LSTM learner time, as all-sLSTM v0.51.0 on RBC did (80k). One seed; a second only for the best two or three.",
+  "_comment": "Bigger mixers on Fog of War, LSTM and xLSTM. Compare against v0.76.0 (LSTM 128x2) and v0.77.0 (xLSTM 128x2, one sLSTM block), both lr 1e-4, the recipe pinned here. Two levers from the thesis (ch. 7 and 9). TOKEN: 'flatten' feeds the whole frame map to the mixer instead of its mean, so a wide mixer gets wide input; 'square' gives every square its own memory and its own FiLM. CAPACITY: 256x4 and 512x4/6, after the RBC GRU result that one doubling bought speed but not a higher peak. xLSTM in three stacks: mLSTM only, mixed, sLSTM only. Every xLSTM here acts with the recurrent step (network.xlstm_step), at constant cost per move. Cheap and most telling runs first. The square xLSTM runs cap learner frames, since each frame is 64 tokens. The mLSTM-only square run was queued for 60k and later extended to 120k (v0.87.0); all others run to 120k. The sLSTM blocks run on our CUDA kernels (network.xlstm_slstm_backend), without which they are 4 to 8 times slower. One seed; a second only for the best two or three.",
   "defaults": {
     "encoding.variant": "fow",
     "encoding.history": 1,
@@ -141,8 +141,7 @@
         "network.xlstm_slstm_at": [
           1
         ],
-        "train.max_batch_frames": 6000,
-        "train.total_iters": 60000
+        "train.max_batch_frames": 6000
       }
     },
     {
@@ -158,8 +157,7 @@
           1,
           2,
           3
-        ],
-        "train.total_iters": 60000
+        ]
       }
     }
   ],
