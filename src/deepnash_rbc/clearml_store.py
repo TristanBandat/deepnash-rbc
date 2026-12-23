@@ -66,8 +66,9 @@ def training_tasks(variant: Optional[str] = None) -> list[dict]:
         for row in rows:
             version = _version_of(row.get("tags"))
             if version:
+                status = row.get("status")  # an enum, or its plain value
                 out.append({"id": row["id"], "version": version, "variant": v,
-                            "status": row.get("status")})
+                            "status": getattr(status, "value", status)})
     return out
 
 

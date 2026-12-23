@@ -1,0 +1,65 @@
+"""Tests for tools/clearml_pull.py (no server, no clearml needed)."""
+
+from __future__ import annotations
+
+import enum
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+
+import clearml_pull as P  # noqa: E402
+
+
+@pytest.mark.parametrize("local, dry_run, ok, after", [
+    ("a\n", False, True, "a\nb\n"),       # the server has more games
+    (None, False, True, "a\nb\n"),        # no local file yet
+    ("a\n", True, True, "a\n"),           # dry run writes nothing
+    ("a\nc\n", False, False, "a\nc\n"),   # local-only game: keep the local file
+    ("a\na\n", False, False, "a\na\n"),   # a repeated row counts as a game too
+])
+def test_update_ladder_never_loses_games(tmp_path, local, dry_run, ok, after):
+    remote, out = tmp_path / "remote.jsonl", tmp_path / "results" / "t.jsonl"
+    remote.write_text("a\nb\n")
+    out.parent.mkdir()
+    if local is not None:
+        out.write_text(local)
+    assert P.update_ladder(remote, out, dry_run) is ok
+    assert out.read_text() == after
+
+
+def test_pull_version_fetches_only_missing_steps(tmp_path, monkeypatch):
+    vdir = tmp_path / "v0.1.0"
+    vdir.mkdir()
+    (vdir / "deepnash_async_v0.1.0_10.pt").touch()
+    monkeypatch.setattr(P.store, "version_models", lambda v: {20: "m", 10: "m"})
+    calls = []
+    monkeypatch.setattr(P.store, "fetch_version",
+                        lambda v, root, steps, models: calls.append((v, steps)))
+    P.pull_version("v0.1.0", tmp_path, dry_run=True)
+    assert calls == []
+    P.pull_version("v0.1.0", tmp_path, dry_run=False)
+    assert calls == [("0.1.0", [20])]
+    with pytest.raises(SystemExit):
+        P.pull_version("v0.1.0@30", tmp_path, dry_run=False)
+
+
+def test_default_takes_completed_runs_of_the_variant(monkeypatch):
+    status = enum.Enum("Status", {"done": "completed", "run": "in_progress"})
+    rows = {"fow": [("0.2.0", status.done), ("0.3.0", status.run)],
+            "rbc": [("0.1.0", status.done)]}
+
+    def query_tasks(project_name, **_):
+        return [{"id": v, "tags": [f"version:{v}"], "status": s}
+                for v, s in rows[project_name.rsplit("/", 1)[1]]]
+
+    monkeypatch.setattr(P.store, "_clearml", lambda: SimpleNamespace(
+        Task=SimpleNamespace(query_tasks=query_tasks)))
+    pulled = []
+    monkeypatch.setattr(P, "pull_version", lambda spec, *a: pulled.append(spec))
+    monkeypatch.setattr(sys, "argv", ["clearml_pull.py", "--no-ladder"])
+    assert P.main() == 0
+    assert pulled == ["0.2.0"]

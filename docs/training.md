@@ -226,6 +226,24 @@ Before the first queued tournament, put the existing results on the server once
 with `tools/tournament.py --variant fow --leaderboard-only --clearml`. Put the
 existing checkpoints there with `tools/clearml_backfill.py`.
 
+### Downloading runs
+
+`tools/clearml_pull.py` copies finished runs from the ClearML server to this
+computer: the checkpoints, `config.json` and `clearml_task.json` of each run, and
+the tournament games in `results/`.
+
+```sh
+uv run --extra clearml python tools/clearml_pull.py --dry-run   # list what is missing here
+uv run --extra clearml python tools/clearml_pull.py             # every completed Fog of War run
+uv run --extra clearml python tools/clearml_pull.py v0.91.0     # one run, or v0.91.0@120000
+uv run --extra clearml python tools/clearml_pull.py --ladder-only
+```
+
+Add `--variant rbc` for RBC runs. It downloads only what is missing and deletes
+nothing. If the local tournament file has games the server does not know, it is
+left as it is and the script says so. The `metrics` file is not downloaded: its
+curves are in the web interface.
+
 ## Using the machine well
 
 `deepnash-bench` measures how many actors your computer should run. Give it a

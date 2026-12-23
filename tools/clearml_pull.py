@@ -1,0 +1,130 @@
+#!/usr/bin/env python
+"""Download finished runs and their ladder from the ClearML server.
+
+The opposite of tools/clearml_backfill.py. For every version it fills
+``checkpoints/v<version>/`` with config.json, clearml_task.json and the
+checkpoints that are missing here, and it updates the variant's ladder games
+(``results/tournament[_fow].jsonl``) from the newest finished ladder task.
+Nothing is deleted, on either side, and existing checkpoints are not downloaded
+again, so it is safe to rerun.
+
+    uv run --extra clearml python tools/clearml_pull.py --dry-run      # what is missing here
+    uv run --extra clearml python tools/clearml_pull.py                # every completed run
+    uv run --extra clearml python tools/clearml_pull.py v0.91.0        # one run
+    uv run --extra clearml python tools/clearml_pull.py v0.91.0@120000 # one checkpoint
+    uv run --extra clearml python tools/clearml_pull.py --ladder-only
+
+Without versions, only completed Fog of War runs are taken (``--variant rbc``
+for the others); a version given by name may still be training. The local ladder
+file is replaced only if the server's one contains all of its games.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from collections import Counter
+from pathlib import Path
+
+from deepnash_rbc import clearml_store as store
+from deepnash_rbc.checkpoints import _version_key
+
+ROOT = Path(__file__).resolve().parent.parent
+LADDER = {"rbc": "tournament.jsonl", "fow": "tournament_fow.jsonl"}
+
+
+def missing_steps(vdir: Path, steps) -> list[int]:
+    version = vdir.name[1:]
+    return [s for s in sorted(steps)
+            if not (vdir / f"deepnash_async_v{version}_{s}.pt").exists()]
+
+
+def pull_version(spec: str, root: Path, dry_run: bool) -> None:
+    version, _, step = spec.lstrip("v").partition("@")
+    models = store.version_models(version)
+    if not models:
+        raise SystemExit(f"v{version} has no checkpoints on the ClearML server")
+    if step and int(step) not in models:
+        raise SystemExit(f"v{version} has no checkpoint at step {step} "
+                         f"(has {sorted(models)})")
+    vdir = root / f"v{version}"
+    todo = missing_steps(vdir, [int(step)] if step else models)
+    pinned = all((vdir / f).exists() for f in ("config.json", "clearml_task.json"))
+    if not todo and pinned:
+        print(f"v{version}: up to date")
+        return
+    print(f"v{version}: {'missing' if dry_run else 'downloading'} "
+          f"{len(todo)} checkpoint(s) {todo}{'' if pinned else ' and its json files'}",
+          flush=True)
+    if not dry_run:
+        store.fetch_version(version, root, todo, models=models)
+
+
+def _games(path: Path) -> Counter:
+    return Counter(line for line in path.read_text().splitlines() if line.strip())
+
+
+def update_ladder(remote: Path, local: Path, dry_run: bool) -> bool:
+    """Replace ``local`` by ``remote`` unless that would lose games."""
+    theirs = _games(remote)
+    ours = _games(local) if local.exists() else Counter()
+    only_here = (ours - theirs).total()
+    if only_here:
+        print(f"{local.name}: NOT updated, {only_here} game(s) are only in the "
+              f"local file", file=sys.stderr)
+        return False
+    new = (theirs - ours).total()
+    if not new:
+        print(f"{local.name}: up to date ({ours.total()} games)")
+        return True
+    print(f"{local.name}: {new} new game(s), {theirs.total()} in total")
+    if not dry_run:
+        local.parent.mkdir(parents=True, exist_ok=True)
+        tmp = local.with_suffix(".part")
+        shutil.copyfile(remote, tmp)
+        tmp.replace(local)
+    return True
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("versions", nargs="*", metavar="VERSION[@STEP]",
+                    help="default: every completed run of --variant")
+    ap.add_argument("--variant", choices=tuple(LADDER), default="fow")
+    ap.add_argument("--dry-run", action="store_true", help="only list what is missing")
+    only = ap.add_mutually_exclusive_group()
+    only.add_argument("--ladder-only", action="store_true", help="no checkpoints")
+    only.add_argument("--no-ladder", action="store_true", help="only checkpoints")
+    args = ap.parse_args()
+    if args.ladder_only and args.versions:
+        ap.error("--ladder-only takes no versions")
+
+    if not args.ladder_only:
+        tasks = store.training_tasks()
+        variant_of = {t["version"]: t["variant"] for t in tasks}
+        specs = args.versions or sorted(
+            {t["version"] for t in tasks
+             if t["variant"] == args.variant and t["status"] == "completed"},
+            key=_version_key)
+        for spec in specs:
+            version = spec.lstrip("v").partition("@")[0]
+            if variant_of.get(version, args.variant) != args.variant:
+                ap.error(f"v{version} is a {variant_of[version]} run: "
+                         f"add --variant {variant_of[version]}")
+        for spec in specs:
+            pull_version(spec, ROOT / "checkpoints", args.dry_run)
+
+    if not args.no_ladder:
+        name = LADDER[args.variant]
+        remote = store.latest_ladder_results(args.variant, name)
+        if remote is None:
+            print(f"{name}: no finished ladder task on the server")
+        elif not update_ladder(remote, ROOT / "results" / name, args.dry_run):
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
