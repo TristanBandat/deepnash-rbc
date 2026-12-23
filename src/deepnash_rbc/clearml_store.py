@@ -85,17 +85,19 @@ def next_free_version(level: str, also_taken=()) -> str:
     return _next_free(level, taken, get_version())
 
 
-def version_tasks(version: str) -> list[dict]:
+def version_tasks(version: str, tasks: Optional[list[dict]] = None) -> list[dict]:
+    """The tasks of a version, out of ``tasks`` (default: ask the server)."""
     version = version.lstrip("v")
-    return [t for t in training_tasks() if t["version"] == version]
+    tasks = training_tasks() if tasks is None else tasks
+    return [t for t in tasks if t["version"] == version]
 
 
-def version_models(version: str) -> dict[int, object]:
+def version_models(version: str, tasks: Optional[list[dict]] = None) -> dict[int, object]:
     """step -> Model over all tasks of a version (a resumed version has several;
     the newest task wins a step both registered)."""
     clearml = _clearml()
     models: dict[int, object] = {}
-    for t in reversed(version_tasks(version)):  # oldest first, newest overwrites
+    for t in reversed(version_tasks(version, tasks)):  # oldest first, newest overwrites
         task = clearml.Task.get_task(task_id=t["id"])
         for m in task.models["output"]:
             match = _STEP_RE.search(m.name or "")
@@ -105,12 +107,13 @@ def version_models(version: str) -> dict[int, object]:
 
 
 def fetch_version(version: str, root: Path, steps: Optional[list[int]] = None,
-                  models: Optional[dict] = None) -> Path:
+                  models: Optional[dict] = None,
+                  tasks: Optional[list[dict]] = None) -> Path:
     """Lay out ``root/v<version>/`` with config.json, clearml_task.json and the
     checkpoints of ``steps`` (all when None) downloaded from the file server."""
     clearml = _clearml()
     version = version.lstrip("v")
-    tasks = version_tasks(version)
+    tasks = version_tasks(version, tasks)
     if not tasks:
         raise RuntimeError(f"no ClearML training task is tagged version:{version}")
     vdir = Path(root) / f"v{version}"
@@ -128,7 +131,7 @@ def fetch_version(version: str, root: Path, steps: Optional[list[int]] = None,
         (vdir / "config.json").write_text(text)
     tracking.write_task_id(vdir, newest.id,
                            f"{tracking.base_project()}/{tasks[0]['variant']}")
-    models = models if models is not None else version_models(version)
+    models = models if models is not None else version_models(version, tasks)
     for step in (sorted(models) if steps is None else steps):
         if step not in models:
             raise RuntimeError(f"v{version} has no checkpoint at step {step}")

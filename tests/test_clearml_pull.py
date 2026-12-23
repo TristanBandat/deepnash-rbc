@@ -35,21 +35,21 @@ def test_pull_version_fetches_only_missing_steps(tmp_path, monkeypatch):
     vdir = tmp_path / "v0.1.0"
     vdir.mkdir()
     (vdir / "deepnash_async_v0.1.0_10.pt").touch()
-    monkeypatch.setattr(P.store, "version_models", lambda v: {20: "m", 10: "m"})
+    models = {20: "m", 10: "m"}
     calls = []
     monkeypatch.setattr(P.store, "fetch_version",
-                        lambda v, root, steps, models: calls.append((v, steps)))
-    P.pull_version("v0.1.0", tmp_path, dry_run=True)
+                        lambda v, root, steps, **_: calls.append((v, steps)))
+    P.pull_version("v0.1.0", tmp_path, True, models, [])
     assert calls == []
-    P.pull_version("v0.1.0", tmp_path, dry_run=False)
+    P.pull_version("v0.1.0", tmp_path, False, models, [])
     assert calls == [("0.1.0", [20])]
     with pytest.raises(SystemExit):
-        P.pull_version("v0.1.0@30", tmp_path, dry_run=False)
+        P.pull_version("v0.1.0@30", tmp_path, False, models, [])
 
 
 def test_default_takes_completed_runs_of_the_variant(monkeypatch):
     status = enum.Enum("Status", {"done": "completed", "run": "in_progress"})
-    rows = {"fow": [("0.2.0", status.done), ("0.3.0", status.run)],
+    rows = {"fow": [("0.2.0", status.done), ("0.4.0", status.done), ("0.3.0", status.run)],
             "rbc": [("0.1.0", status.done)]}
 
     def query_tasks(project_name, **_):
@@ -58,8 +58,11 @@ def test_default_takes_completed_runs_of_the_variant(monkeypatch):
 
     monkeypatch.setattr(P.store, "_clearml", lambda: SimpleNamespace(
         Task=SimpleNamespace(query_tasks=query_tasks)))
+    # each version gets its own models although they are looked up in threads
+    monkeypatch.setattr(P.store, "version_models", lambda v, tasks: {1: v})
     pulled = []
-    monkeypatch.setattr(P, "pull_version", lambda spec, *a: pulled.append(spec))
+    monkeypatch.setattr(P, "pull_version", lambda spec, root, dry, models, tasks:
+                        pulled.append((spec, models)))
     monkeypatch.setattr(sys, "argv", ["clearml_pull.py", "--no-ladder"])
     assert P.main() == 0
-    assert pulled == ["0.2.0"]
+    assert pulled == [("0.2.0", {1: "0.2.0"}), ("0.4.0", {1: "0.4.0"})]

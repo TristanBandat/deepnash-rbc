@@ -17,6 +17,9 @@ again, so it is safe to rerun.
 Without versions, only completed Fog of War runs are taken (``--variant rbc``
 for the others); a version given by name may still be training. The local ladder
 file is replaced only if the server's one contains all of its games.
+
+The server is asked about all versions at once, in threads. Checkpoints are
+downloaded one after the other: a single download already fills the connection.
 """
 
 from __future__ import annotations
@@ -25,12 +28,14 @@ import argparse
 import shutil
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from deepnash_rbc import clearml_store as store
 from deepnash_rbc.checkpoints import _version_key
 
 ROOT = Path(__file__).resolve().parent.parent
+LOOKUPS = 8  # server queries at the same time
 LADDER = {"rbc": "tournament.jsonl", "fow": "tournament_fow.jsonl"}
 
 
@@ -40,9 +45,9 @@ def missing_steps(vdir: Path, steps) -> list[int]:
             if not (vdir / f"deepnash_async_v{version}_{s}.pt").exists()]
 
 
-def pull_version(spec: str, root: Path, dry_run: bool) -> None:
+def pull_version(spec: str, root: Path, dry_run: bool, models: dict,
+                 tasks: list[dict]) -> None:
     version, _, step = spec.lstrip("v").partition("@")
-    models = store.version_models(version)
     if not models:
         raise SystemExit(f"v{version} has no checkpoints on the ClearML server")
     if step and int(step) not in models:
@@ -58,7 +63,7 @@ def pull_version(spec: str, root: Path, dry_run: bool) -> None:
           f"{len(todo)} checkpoint(s) {todo}{'' if pinned else ' and its json files'}",
           flush=True)
     if not dry_run:
-        store.fetch_version(version, root, todo, models=models)
+        store.fetch_version(version, root, todo, models=models, tasks=tasks)
 
 
 def _games(path: Path) -> Counter:
@@ -113,8 +118,11 @@ def main() -> int:
             if variant_of.get(version, args.variant) != args.variant:
                 ap.error(f"v{version} is a {variant_of[version]} run: "
                          f"add --variant {variant_of[version]}")
-        for spec in specs:
-            pull_version(spec, ROOT / "checkpoints", args.dry_run)
+        with ThreadPoolExecutor(LOOKUPS) as pool:
+            found = list(pool.map(
+                lambda spec: store.version_models(spec.partition("@")[0], tasks), specs))
+        for spec, models in zip(specs, found):
+            pull_version(spec, ROOT / "checkpoints", args.dry_run, models, tasks)
 
     if not args.no_ladder:
         name = LADDER[args.variant]
