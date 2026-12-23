@@ -1,0 +1,837 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["marimo>=0.9", "polars>=1.0", "altair>=5.4", "anywidget>=0.9"]
+# ///
+"""Elo of the Fog of War runs across their checkpoints.
+
+Rates every player in ``results/tournament_fow.jsonl`` together, so all runs are on
+the same, latest ladder, anchored at random = 0. Runs of the same model with different
+seeds are grouped: one large chart compares the models, and one small chart per model
+shows its seeds. Clicking a graph opens a card with the model's seeds and config, "what
+if" leaves games out of the rating, a map shows who beats whom, and any local checkpoint
+can be played against. ``tools/clearml_pull.py`` fetches newer games.
+
+Run:  uv run --group notebooks marimo edit notebooks/fow_elo.py
+"""
+
+import marimo
+
+__generated_with = "0.26.1"
+app = marimo.App(width="full")
+
+
+@app.cell
+def _():
+    import json
+    import math
+    import re
+    from collections import Counter
+    from pathlib import Path
+
+    from types import SimpleNamespace
+
+    import altair as alt
+    import chess
+    import marimo as mo
+    import polars as pl
+    import torch
+    from elo_chart import EloChart
+    from fow_board import FowBoard
+
+    from deepnash_rbc.analysis.elo import bradley_terry
+    from deepnash_rbc.fow.opponents import make_fow_opponent
+    from deepnash_rbc.fow.player import FowPlayer
+    from deepnash_rbc.fow.session import FowSession
+    from deepnash_rbc.play_session import load_net
+
+    ROOT = Path(__file__).resolve().parent.parent
+    return (
+        Counter, EloChart, FowBoard, FowPlayer, FowSession, ROOT, SimpleNamespace, alt,
+        bradley_terry, chess, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
+    )
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # Fog of War: Elo across training
+
+    Each point is a saved checkpoint, rated against the whole ladder with
+    **random = 0**. The band is ±1σ from the number of games only. It does not cover
+    the spread between seeds, or a run that has one opponent's opening memorised, and
+    both can move a rating by more than the band.
+    """)
+    return
+
+
+@app.cell
+def _(ROOT, mo):
+    games_input = mo.ui.text(
+        value=str(ROOT / "results" / "tournament_fow.jsonl"),
+        label="ladder games (.jsonl)",
+        full_width=True,
+    )
+    games_input
+    return (games_input,)
+
+
+@app.cell
+def _(ROOT, json):
+    def describe(version: str) -> tuple[str, int | None, str]:
+        """Model name from the run's config, e.g. ``mLSTM square 64``, its seed and
+        its token (``none`` for a CNN, which has no mixer). Runs with the same name are treated as seeds of one model."""
+        path = ROOT / "checkpoints" / version / "config.json"
+        if not path.exists():
+            return f"{version} (no config)", None, "none"
+        cfg = json.loads(path.read_text())
+        net, rnad = cfg["network"], cfg["rnad"]
+        arch = net.get("arch") or "resnet"
+        token = "none" if arch == "resnet" else net.get("token", "mean")
+        if arch == "resnet":
+            name = f"CNN H{cfg['encoding']['history']} η{rnad['eta']:g}"
+        else:
+            layers = net["mixer_layers"]
+            if arch == "xlstm":
+                at = net.get("xlstm_slstm_at", [1])
+                name = "mLSTM" if not at else "sLSTM" if len(at) == layers else "xLSTM"
+            else:
+                name = arch.upper()
+            size = net["square_dim"] if token == "square" else f"{net['mixer_dim']}x{layers}"
+            name += f" {token} {size}"
+            if rnad["lr"] != 1e-4:
+                name += f" lr{rnad['lr']:.0e}".replace("e-0", "e-")
+        return name, cfg["train"]["seed"], token
+
+    return (describe,)
+
+
+@app.cell
+def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
+    def rate(games):
+        """Rate all players of these games together. ``ladder`` has one row per
+        checkpoint, ``runs`` one per version and ``models`` one per model."""
+        played = Counter(r[side] for r in games for side in ("white", "black"))
+        elo = bradley_terry(games, sorted(played))
+        rows = []
+        for player, n in played.items():
+            m = re.fullmatch(r"(v(\d+)\.(\d+)\.(\d+))_(\d+)", player)
+            if m:
+                rows.append({
+                    "player": player,
+                    "version": m[1],
+                    "order": int(m[2]) * 10**6 + int(m[3]) * 10**3 + int(m[4]),
+                    "step": int(m[5]),
+                    "elo": elo[player],
+                    "se": 347.0 / math.sqrt(n),  # as in tools/tournament.py
+                    "games": n,
+                })
+        names = {v: describe(v) for v in {r["version"] for r in rows}}
+        for r in rows:
+            r["model"], r["seed"], r["token"] = names[r["version"]]
+        ladder = pl.DataFrame(rows, infer_schema_length=None).sort("order", "step")
+        runs = (
+            ladder.sort("elo", descending=True)
+            .group_by("version", maintain_order=True)
+            .agg(
+                pl.col("model", "token", "seed").first(),
+                pl.col("elo").first().round().cast(pl.Int64).alias("peak_elo"),
+                pl.col("step").first().alias("peak_step"),
+                pl.col("step").max().alias("last_step"),
+                pl.len().alias("checkpoints"),
+                pl.col("order").first(),
+            )
+        )
+        # Best first; a model is rated by the mean of its seeds' peaks.
+        models = (
+            runs.sort("order")
+            .group_by("model", maintain_order=True)
+            .agg(
+                pl.col("token").first(),
+                pl.len().alias("seeds"),
+                pl.col("peak_elo").mean().round().cast(pl.Int64).alias("mean_peak"),
+                pl.col("peak_elo").min().alias("lowest_peak"),
+                pl.col("peak_elo").max().alias("highest_peak"),
+                pl.col("version").str.join(", ").alias("versions"),
+                pl.col("order").first(),
+            )
+            .sort("mean_peak", descending=True)
+        )
+        return SimpleNamespace(
+            baselines={b: elo[b] for b in ("stockfish", "attacker") if b in elo},
+            ladder=ladder, runs=runs, models=models, n_games=len(games),
+        )
+
+    return (rate,)
+
+
+@app.cell
+def _(games_input, json, rate):
+    with open(games_input.value) as _f:
+        all_games = [_r for _r in map(json.loads, _f) if _r["winner"] != "error"]
+    full = rate(all_games)
+    return all_games, full
+
+
+@app.cell
+def _(all_games, pl):
+    def run_of(player: str) -> str:
+        """``v0.97.0_10000`` -> ``v0.97.0``; baselines are their own run."""
+        return player.rsplit("_", 1)[0] if player[0] == "v" else player
+
+    # Every game twice, once from each side.
+    sides = pl.DataFrame([
+        {
+            "player": _r[_me], "opponent": _r[_you], "color": _me,
+            "score": 0.5 if _r["winner"] == "draw" else float(_r["winner"] == _me),
+            "plies": _r["turns"], "game": _i,
+        }
+        for _i, _r in enumerate(all_games)
+        for _me, _you in (("white", "black"), ("black", "white"))
+    ]).with_columns(
+        pl.col("player").replace_strict({_p: run_of(_p) for _r in all_games
+                                         for _p in (_r["white"], _r["black"])}).alias("run"),
+        pl.col("opponent").replace_strict({_p: run_of(_p) for _r in all_games
+                                           for _p in (_r["white"], _r["black"])}).alias("rival"),
+    )
+
+    def results(frame, *by):
+        """Score per group and colour. ``repeat``: at least 90% of the games had the same
+        winner within 12 plies, often one memorised line rather than general strength."""
+        fast = pl.col("plies") <= 12
+        return (
+            frame.group_by(*by, "color")
+            .agg(
+                pl.len().alias("games"),
+                pl.col("score").sum(),
+                pl.col("plies").median().cast(pl.Int64).alias("median_plies"),
+                pl.max_horizontal(((pl.col("score") == 1) & fast).mean(),
+                                  ((pl.col("score") == 0) & fast).mean()).alias("_same"),
+            )
+            .with_columns(((pl.col("_same") >= 0.9) & (pl.col("games") >= 4)).alias("repeat"))
+            .drop("_same")
+        )
+
+    return results, run_of, sides
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## What if
+
+    Leave runs or pairings out, and everything below is rated again without those games.
+    Pairings with a **short repeat** come first: with one colour, at least 90% of the games
+    ended within 12 plies with the same winner. That is often a memorised line.
+    """)
+    return
+
+
+@app.cell
+def _(full, mo, pl, results, sides):
+    _pairs = (
+        results(sides.filter((pl.col("run") != pl.col("rival")) & (pl.col("rival") != "random")
+                             & pl.col("run").str.starts_with("v")), "run", "rival")
+        .group_by("run", "rival")
+        .agg(pl.col("score", "games").sum(), pl.col("repeat").any())
+        # each pairing once; the baselines are only ever the rival
+        .filter((pl.col("run") < pl.col("rival")) | ~pl.col("rival").str.starts_with("v"))
+        .with_columns((pl.col("score") / pl.col("games") - 0.5).abs().alias("gap"))
+        .sort("repeat", "gap", "run", "rival", descending=[True, True, False, False])
+    )
+    drop_runs = mo.ui.multiselect(
+        options={f"{_r['version']}  {_r['model']} s{_r['seed']}": _r["version"]
+                 for _r in full.runs.sort("order").iter_rows(named=True)},
+        label="leave out runs", full_width=True,
+    )
+    drop_pairs = mo.ui.multiselect(
+        options={
+            f"{_r['run']} - {_r['rival']}  {_r['score']:g}:{_r['games'] - _r['score']:g}"
+            + ("  (short repeat)" if _r["repeat"] else ""): f"{_r['run']}|{_r['rival']}"
+            for _r in _pairs.iter_rows(named=True)
+        },
+        label="leave out pairings", full_width=True,
+    )
+    mo.vstack([drop_runs, drop_pairs])
+    return drop_pairs, drop_runs
+
+
+@app.cell
+def _(all_games, drop_pairs, drop_runs, full, mo, rate, run_of):
+    _runs = set(drop_runs.value)
+    _pairs = {frozenset(_p.split("|")) for _p in drop_pairs.value}
+    if _runs or _pairs:
+        _kept = [
+            _g for _g in all_games
+            if not _runs & {run_of(_g["white"]), run_of(_g["black"])}
+            and frozenset((run_of(_g["white"]), run_of(_g["black"]))) not in _pairs
+        ]
+        with mo.status.spinner("Rating again without these games..."):
+            rated = rate(_kept)
+    else:
+        rated = full
+    baselines, ladder, runs, models, n_games = (
+        rated.baselines, rated.ladder, rated.runs, rated.models, rated.n_games)
+    return baselines, ladder, models, n_games, runs
+
+
+@app.cell
+def _(full, mo, n_games, pl, runs):
+    mo.stop(n_games == full.n_games)
+    _changes = (
+        runs.select("version", "model", "seed", pl.col("peak_elo").alias("what_if"))
+        .join(full.runs.select("version", pl.col("peak_elo").alias("all_games")), on="version")
+        .with_columns((pl.col("what_if") - pl.col("all_games")).alias("change"))
+        .sort(pl.col("change").abs(), descending=True)
+        .select("version", "model", "seed", "all_games", "what_if", "change")
+    )
+    mo.vstack([
+        mo.callout(mo.md(
+            f"**{full.n_games - n_games} of {full.n_games} games are left out** of all "
+            "ratings below. Peak Elo per run, largest change first:"), kind="warn"),
+        mo.ui.table(_changes, selection=None, page_size=8),
+    ])
+    return
+
+
+@app.cell
+def _(baselines, mo, models, n_games, runs):
+    mo.md(
+        f"**{models.height} models, {runs.height} runs, {n_games} games.** "
+        + ", ".join(f"{_k} {_e:.0f}" for _k, _e in baselines.items())
+    )
+    return
+
+
+@app.cell
+def _():
+    # Colour-blind-safe in this order (adjacent slots); at most 8 models are coloured.
+    PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600",
+               "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+    OTHER = "#d3d2cc"
+    return OTHER, PALETTE
+
+
+@app.cell
+def _(ladder):
+    # The same axes everywhere, so the charts can be compared by eye.
+    xmax = ladder["step"].max()
+    ylim = (
+        (ladder["elo"] - ladder["se"]).min() // 50 * 50,
+        (ladder["elo"] + ladder["se"]).max() // 50 * 50 + 100,
+    )
+    return xmax, ylim
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## Compare models
+
+    One colour per model. The thick line is the mean over its seeds, the thin lines are
+    the seeds. All other runs are grey. The eight models with the highest mean peak are
+    picked at the start; a model with one seed is less certain than one with two or three.
+
+    **Point at a line or checkpoint** to highlight its model, **click a checkpoint** for
+    its model's card.
+    """)
+    return
+
+
+@app.cell
+def _(full, mo):
+    # From the full ladder, so that "what if" does not reset the picks.
+    _options = {
+        f"{_r['model']}  ({_r['versions']})": _r["model"]
+        for _r in full.models.sort("order").iter_rows(named=True)
+    }
+    _top = set(full.models["model"].head(8))
+    picker = mo.ui.multiselect(
+        options=_options,
+        value=[_k for _k, _v in _options.items() if _v in _top],
+        label="models (up to 8)",
+        max_selections=8,
+        full_width=True,
+    )
+    seeds_switch = mo.ui.switch(value=True, label="single seeds")
+    others_switch = mo.ui.switch(value=True, label="other runs in grey")
+    mo.vstack([picker, mo.hstack([seeds_switch, others_switch], justify="start", gap=2)])
+    return others_switch, picker, seeds_switch
+
+
+@app.cell
+def _():
+    # model -> palette slot; kept between picks so that a model keeps its colour
+    slots = {}
+    return (slots,)
+
+
+@app.cell
+def _(ladder, pl):
+    # Mean over the seeds, only at the checkpoints that every seed of the model has.
+    mean_curves = (
+        ladder.with_columns(pl.col("version").n_unique().over("model").alias("seeds"))
+        .group_by("model", "seeds", "step")
+        .agg(pl.col("elo").mean(), pl.len().alias("n"))
+        .filter(pl.col("n") == pl.col("seeds"))
+        .sort("model", "step")
+    )
+    return (mean_curves,)
+
+
+@app.cell
+def _(EloChart, mo):
+    # The open card: None, or where it was opened and the checkpoint that was clicked.
+    get_card, set_card = mo.state(None)
+    close_card = mo.ui.button(label="Close", on_click=lambda _: set_card(None))
+
+    def clickable(spec, place):
+        """The chart as a widget that opens the card at ``place``."""
+        return mo.ui.anywidget(EloChart(spec, lambda player: set_card((place, player))))
+
+    def tip(r):
+        """Text shown when pointing at a checkpoint."""
+        return (f"{r['model']} s{r['seed']}\n{r['version']} at {r['step']:,}\n"
+                f"Elo {r['elo']:.0f} ± {r['se']:.0f} in {r['games']} games")
+
+    return clickable, close_card, get_card, tip
+
+
+@app.cell
+def _(
+    OTHER, PALETTE, baselines, clickable, ladder, mean_curves, models, others_switch,
+    picker, seeds_switch, slots, tip, xmax, ylim,
+):
+    for _m in set(slots) - set(picker.value):
+        del slots[_m]
+    for _m in picker.value:
+        if _m not in slots:
+            slots[_m] = min(set(range(len(PALETTE))) - set(slots.values()))
+    _color = {_m: PALETTE[_slot] for _m, _slot in slots.items()}
+
+    _grey, _seeds, _means, _dots = [], [], [], []
+    for (_m, _v), _run in ladder.group_by("model", "version", maintain_order=True):
+        _picked = _m in _color
+        if not _picked and not others_switch.value:
+            continue
+        if not _picked or seeds_switch.value:
+            (_seeds if _picked else _grey).append({
+                "model": _m, "color": _color.get(_m, OTHER), "width": 1.2 if _picked else 1,
+                "opacity": 0.5 if _picked else 1,
+                "points": _run.select("step", "elo").rows()})
+        _dots += [
+            {"x": _r["step"], "y": _r["elo"], "r": 4 if _picked else 2.5, "model": _m,
+             "color": _color.get(_m, OTHER), "player": _r["player"], "tip": tip(_r)}
+            for _r in _run.iter_rows(named=True)
+        ]
+    for (_m,), _mean in mean_curves.group_by("model", maintain_order=True):
+        if _m in _color:
+            _means.append({"model": _m, "color": _color[_m], "width": 2.5, "opacity": 1,
+                           "points": _mean.select("step", "elo").rows()})
+    compare_chart = clickable({
+        "width": 920, "height": 600, "xmax": xmax * 1.02, "ylim": list(ylim),
+        "xticks": list(range(0, xmax + 1, 10000)),
+        "yticks": list(range(int(-(-ylim[0] // 100) * 100), int(ylim[1]) + 1, 100)),
+        "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (random = 0)",
+        "highlight": True,
+        "refs": [{"y": _e, "label": f"{_b} {_e:.0f}"} for _b, _e in baselines.items()],
+        "lines": _grey + _seeds + _means,
+        "dots": sorted(_dots, key=lambda _d: _d["model"] in _color),  # grey below
+        "legend": [{"color": _color[_m], "model": _m, "text": _m}
+                   for _m in models["model"] if _m in _color],  # best first
+    }, "compare")
+    return (compare_chart,)
+
+
+@app.cell
+def _(ROOT, close_card, get_card, json, ladder, mo, models, pl, runs, sides):
+    def card_at(place):
+        """The model card, if it was opened here."""
+        if get_card() is None or get_card()[0] != place:
+            return None
+        player = get_card()[1]
+        row = ladder.filter(pl.col("player") == player)
+        if row.is_empty():
+            return mo.md(f"**{player}** is left out by *What if*.")
+        r = row.row(0, named=True)
+        model = models.filter(pl.col("model") == r["model"]).row(0, named=True)
+        place_of = models["model"].to_list().index(r["model"]) + 1
+        rank = (ladder["elo"] > r["elo"]).sum() + 1
+        score = sides.filter(pl.col("player") == player)["score"]
+
+        lines = ["| seed | version | peak | last |", "|---|---|---|---|"]
+        config = None
+        for seed in runs.filter(pl.col("model") == r["model"]).sort("seed", "order").iter_rows(
+                named=True):
+            version = seed["version"]
+            folder = ROOT / "checkpoints" / version
+            last = ladder.filter((pl.col("version") == version)
+                                 & (pl.col("step") == seed["last_step"]))["elo"][0]
+            hours, name = "", version
+            metrics = folder / f"metrics_{version}.jsonl"
+            if metrics.exists():
+                with metrics.open("rb") as f:  # the last record has the total time
+                    f.seek(max(0, metrics.stat().st_size - 4096))
+                    wall = json.loads(f.read().splitlines()[-1]).get("wall_s")
+                hours = f" ({wall / 3600:.1f} h)" if wall else ""
+            if (folder / "clearml_task.json").exists():
+                task = json.loads((folder / "clearml_task.json").read_text())["id"]
+                name = f"[{version}](http://localhost:8080/projects/*/experiments/{task}/output/log)"
+            if config is None and (folder / "config.json").exists():
+                config = json.loads((folder / "config.json").read_text())
+            lines.append(f"| {seed['seed']} | {name} | {seed['peak_elo']} at "
+                         f"{seed['peak_step'] // 1000}k | {last:.0f} at "
+                         f"{seed['last_step'] // 1000}k{hours} |")
+
+        facts = []
+        if config:
+            net, rnad = config["network"], config["rnad"]
+            facts = [("architecture", net.get("arch") or "resnet")]
+            if r["token"] != "none":
+                facts += [("token", r["token"]), ("mixer", (
+                    f"{net['square_dim']} per square" if r["token"] == "square"
+                    else f"{net['mixer_dim']} x {net['mixer_layers']} layers"))]
+            if net.get("arch") == "xlstm":
+                facts.append(("sLSTM blocks", net.get("xlstm_slstm_at", [1]) or "none"))
+            facts += [("history", config["encoding"]["history"]), ("eta", rnad["eta"]),
+                      ("learning rate", f"{rnad['lr']:g}"),
+                      ("batch", config["train"]["batch_trajectories"])]
+        # Two settings per row, to keep the card short.
+        cells = [f"{k} | **{v}**" for k, v in facts] + [" | "] * (len(facts) % 2)
+        setup = ["| setting | value | setting | value |", "|:---|:---|:---|:---|"] + [
+            f"| {left} | {right} |" for left, right in zip(cells[::2], cells[1::2])
+        ] if facts else ["No config found."]
+        return mo.callout(mo.vstack([
+            mo.hstack([mo.md(f"### {r['model']}"), close_card], align="center"),
+            mo.md(f"Mean peak **{model['mean_peak']}** over {model['seeds']} "
+                  f"seed{'s' if model['seeds'] > 1 else ''}, place {place_of} of "
+                  f"{models.height} models."),
+            mo.md("\n".join(lines)),
+            mo.md("\n".join(setup)),
+            # Text and table apart: together, marimo puts a large gap between them.
+            mo.md(f"Clicked checkpoint: **{player}**"),
+            mo.md("| Elo | rank | score | games |\n|---|---|---|---|\n"
+                  f"| {r['elo']:.0f} ± {r['se']:.0f} | {rank} of {ladder.height} | "
+                  f"{score.mean():.0%} | {len(score)} |"),
+        ], gap=0.4))
+
+    def beside(charts, places):
+        """The charts in a row that wraps, with the open card right next to its chart."""
+        parts = []
+        for chart, place in zip(charts, places):
+            part = f'<div style="flex: none">{chart.text}</div>'
+            card = card_at(place)
+            if card is not None:  # chart and card wrap as one
+                part = ('<div style="display: flex; gap: 12px; align-items: flex-start">'
+                        f'{part}<div style="flex: 1 1 420px; width: 420px; min-width: 300px">'
+                        f"{card.text}</div></div>")
+            parts.append(part)
+        return mo.Html('<div style="display: flex; flex-wrap: wrap; gap: 12px; '
+                       f'align-items: flex-start">{"".join(parts)}</div>')
+
+    return (beside,)
+
+
+@app.cell
+def _(beside, compare_chart):
+    beside([compare_chart], ["compare"])
+    return
+
+
+@app.cell
+def _(ladder, mo, picker, pl):
+    # The numbers behind the chart: one row per checkpoint, one column per run.
+    mo.accordion({
+        "Elo of the picked models at every checkpoint, per seed": mo.ui.table(
+            ladder.filter(pl.col("model").is_in(picker.value))
+            .sort("model", "seed", "order", "step")
+            .with_columns(
+                pl.col("elo").round().cast(pl.Int64),
+                pl.format("{} s{} ({})", "model", pl.col("seed").cast(pl.String).fill_null("?"),
+                          "version").alias("run"),
+            )
+            .pivot(on="run", index="step", values="elo")
+            .sort("step"),
+            selection=None, page_size=20,
+        ) if picker.value else mo.md("No models picked.")
+    })
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## Play against a model
+
+    Fog of War rules: you see your own pieces and the squares they can move to, there is
+    no check, and taking the king wins. Click a piece, then a square. When the game is
+    over you can step through it and see what each side saw; hidden pieces are faint.
+
+    The checkpoint you clicked last is suggested. A running game goes on until you start a new one.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    get_game, set_game = mo.state(None)
+    return get_game, set_game
+
+
+@app.cell
+def _(ROOT, full, get_card, mo):
+    _files = {
+        _p: _path for _p in full.ladder.sort("order", "step", descending=True)["player"]
+        if (_path := ROOT / "checkpoints" / _p.rsplit("_", 1)[0]
+            / f"deepnash_async_{_p}.pt").exists()
+    }
+    _models = dict(full.ladder.select("player", "model").iter_rows())
+    _names = {f"{_p}  {_models[_p]}": str(_f) for _p, _f in _files.items()}
+    _names |= {"attacker (baseline)": "attacker", "random (baseline)": "random"}
+    _card = next((_n for _n in _names if get_card() and _n.split("  ")[0] == get_card()[1]), None)
+    opponent_pick = mo.ui.dropdown(
+        options=_names, value=_card or next(iter(_names)), label="opponent",
+        searchable=True, allow_select_none=False)
+    color_pick = mo.ui.radio(
+        options=["white", "black"], value="white", label="you play", inline=True)
+    style_pick = mo.ui.dropdown(
+        options={"as in the ladder (samples, 5% threshold)": "ladder",
+                 "always its favourite move": "greedy"},
+        value="as in the ladder (samples, 5% threshold)", label="it plays")
+    return color_pick, opponent_pick, style_pick
+
+
+@app.cell
+def _(
+    FowBoard, FowPlayer, FowSession, chess, color_pick, load_net, make_fow_opponent, mo,
+    opponent_pick, set_game, style_pick, torch,
+):
+    def _start(_):
+        _spec = opponent_pick.value
+        if _spec in ("attacker", "random"):
+            _bot = make_fow_opponent(_spec)
+        else:
+            _cpu = torch.device("cpu")
+            _net, _enc = load_net(_spec, _cpu)
+            _bot = FowPlayer(_net, _cpu, history=_enc.history,
+                             sample=style_pick.value == "ladder", sample_threshold=0.05)
+        _board = FowBoard(FowSession(_bot, chess.WHITE if color_pick.value == "white"
+                                     else chess.BLACK))
+        set_game((opponent_pick.selected_key, mo.ui.anywidget(_board)))
+
+    # Needs a name: marimo drops a widget, and its callback, that nothing refers to.
+    new_game = mo.ui.button(label="New game", kind="success", on_click=_start)
+    mo.hstack([
+        opponent_pick, color_pick, style_pick, new_game,
+    ], justify="start", align="end", gap=1.5, wrap=True)
+    return
+
+
+@app.cell
+def _(get_game, mo):
+    _game = get_game()
+    mo.md("*No game yet. Pick an opponent and press New game.*") if _game is None else mo.vstack(
+        [mo.md(f"**{_game[0]}**"), _game[1]])
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## Who beats whom
+
+    Score of the row's run against the column's, over all their checkpoints. Blue is a
+    win, red a loss. A dot marks a short repeat, as defined under *What if*. Empty means
+    they never met, because a new run only plays the strongest others. **Click a field**
+    for the games behind it. This map always shows all games, also those left out above.
+    """)
+    return
+
+
+@app.cell
+def _(alt, full, mo, pl, results, set_pair, sides):
+    _order = full.runs.sort("order")["version"].to_list() + ["stockfish", "attacker"]
+    _label = {_r["version"]: f"{_r['version']}  {_r['model']} s{_r['seed']}"
+              for _r in full.runs.iter_rows(named=True)}
+    _cells = (
+        results(sides.filter(pl.col("run").is_in(_order) & pl.col("rival").is_in(_order)
+                             & (pl.col("run") != pl.col("rival"))), "run", "rival")
+        .group_by("run", "rival")
+        .agg(pl.col("score", "games").sum(), pl.col("repeat").any())
+        .with_columns(
+            (pl.col("score") / pl.col("games")).alias("share"),
+            pl.col("run").replace(_label).alias("row"),
+            pl.format("{}|{}", "run", "rival").alias("pair"),
+        )
+    )
+    _pick = alt.selection_point(name="pick", fields=["pair"], on="click", clear=False,
+                                empty=False)
+    _base = alt.Chart(_cells).encode(
+        alt.X("rival:N", sort=_order, title=None,
+              axis=alt.Axis(orient="top", labelAngle=-60)),
+        alt.Y("row:N", sort=[_label.get(_v, _v) for _v in _order], title=None,
+              axis=alt.Axis(labelLimit=300)),
+    )
+    _map = _base.mark_rect(cursor="pointer").encode(
+        color=alt.Color("share:Q", title="score", legend=alt.Legend(format="%"),
+                        scale=alt.Scale(domain=[0, 0.5, 1],
+                                        range=["#ec4647", "#efefef", "#257de0"])),
+        stroke=alt.condition(_pick, alt.value("#0b0b0b"), alt.value(None)),
+        strokeWidth=alt.condition(_pick, alt.value(2), alt.value(0)),
+        tooltip=[alt.Tooltip("row:N", title="run"), alt.Tooltip("rival:N", title="against"),
+                 alt.Tooltip("share:Q", title="score", format=".0%"),
+                 alt.Tooltip("games:Q"), alt.Tooltip("repeat:N", title="short repeat")],
+    ).add_params(_pick)
+    _marks = _base.transform_filter("datum.repeat").mark_circle(
+        size=22, color="#0b0b0b", opacity=1, tooltip=None)
+
+    def _clicked(_value):
+        _pair = (heat_chart.selections.get("pick") or {}).get("pair")
+        if _pair:
+            set_pair(_pair[0])
+
+    heat_chart = mo.ui.altair_chart(
+        alt.layer(_map, _marks).properties(width=alt.Step(22), height=alt.Step(20)),
+        chart_selection=False, legend_selection=False, on_change=_clicked)
+    heat_chart
+    return
+
+
+@app.cell
+def _(mo):
+    get_pair, set_pair = mo.state(None)
+    return get_pair, set_pair
+
+
+@app.cell
+def _(get_pair, mo, pl, results, sides):
+    if get_pair() is None:
+        _out = mo.md("*Click a field in the map to see its games.*")
+    else:
+        _run, _rival = get_pair().split("|")
+        _games = sides.filter((pl.col("run") == _run) & (pl.col("rival") == _rival))
+        _res = results(_games, "player", "opponent").with_columns(
+            pl.col("player", "opponent").str.extract(r"_(\d+)$").cast(pl.Int64)
+            .fill_null(0).name.prefix("_"))
+        pair_table = mo.ui.table(
+            _res.sort("_opponent", "_player", "color", descending=[False, False, True])
+            .select("player", "opponent", "color", "score", "games", "median_plies", "repeat"),
+            selection=None, page_size=12)
+        _out = mo.vstack([
+            mo.md(f"**{_run} against {_rival}:** {_games['score'].sum():g} of "
+                  f"{_games.height}. Per checkpoint and colour of {_run}:"),
+            pair_table,
+        ])
+    _out
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## Every model on its own
+
+    Sorted by how the board is turned into tokens for the mixer: mean, flatten or square.
+    The CNNs have no mixer. One line per seed, with its ±1σ band. The large point is the
+    peak. The dashed lines are stockfish and, below it, attacker.
+
+    **Click a graph** for the model's card, which opens beside it. A click on a
+    point picks that checkpoint, a click anywhere else the model's best one.
+    """)
+    return
+
+
+@app.cell
+def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
+    def small_graph(name):
+        seeds = runs.filter(pl.col("model") == name).sort("seed", "order")
+        best = seeds.sort("peak_elo", descending=True).row(0, named=True)
+        spec = {
+            "title": name, "width": 400, "height": 280, "xmax": xmax * 1.04,
+            "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 20000)),
+            "yticks": list(range(int(-(-ylim[0] // 200) * 200), int(ylim[1]) + 1, 200)),
+            "refs": [{"y": elo} for elo in baselines.values()],
+            "anywhere": f"{best['version']}_{best['peak_step']}",
+            "bands": [], "lines": [], "dots": [], "legend": [],
+        }
+        for seed, color in zip(seeds.iter_rows(named=True), PALETTE):
+            run = ladder.filter(pl.col("version") == seed["version"])
+            spec["bands"].append({"color": color, "points": run.select(
+                "step", pl.col("elo") - pl.col("se"),
+                (pl.col("elo") + pl.col("se")).alias("high")).rows()})
+            spec["lines"].append({"model": name, "color": color, "width": 2, "opacity": 1,
+                                  "points": run.select("step", "elo").rows()})
+            spec["dots"] += [
+                {"x": r["step"], "y": r["elo"], "color": color, "model": name,
+                 "r": 6 if r["step"] == seed["peak_step"] else 3.5,
+                 "player": r["player"], "tip": tip(r)}
+                for r in run.iter_rows(named=True)
+            ]
+            spec["legend"].append({"color": color, "text": (
+                f"s{seed['seed']}  {seed['version']}  peak {seed['peak_elo']} at "
+                f"{seed['peak_step'] // 1000}k")})
+        return clickable(spec, name)
+
+    # Apart from the layout below, so that opening a card does not draw them again.
+    small_graphs = {name: small_graph(name) for name in models.sort("order")["model"]}
+    return (small_graphs,)
+
+
+@app.cell
+def _(beside, mo, models, small_graphs):
+    def section(title, token, columns=3):
+        """A heading and one graph per model with this token."""
+        names = models.filter(models["token"] == token).sort("order")["model"].to_list()
+        rows = [names[i:i + columns] for i in range(0, len(names), columns)]
+        return mo.vstack([
+            mo.md(f"### {title}" + ("" if names else "\n\nNo rated runs yet.")),
+            *(beside([small_graphs[n] for n in row], row) for row in rows),
+        ])
+
+    return (section,)
+
+
+@app.cell
+def _(section):
+    section("Mean", "mean")
+    return
+
+
+@app.cell
+def _(section):
+    section("Flatten", "flatten")
+    return
+
+
+@app.cell
+def _(section):
+    section("Square", "square")
+    return
+
+
+@app.cell
+def _(section):
+    section("CNN (no mixer)", "none")
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## Peaks
+
+    Per model, then per run.
+    """)
+    return
+
+
+@app.cell
+def _(mo, models, runs):
+    mo.vstack([
+        mo.ui.table(models.drop("order"), selection=None, page_size=50),
+        mo.ui.table(runs.drop("order"), selection=None, page_size=50),
+    ])
+    return
+
+
+if __name__ == "__main__":
+    app.run()

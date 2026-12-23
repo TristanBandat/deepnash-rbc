@@ -38,6 +38,7 @@ uv run --group notebooks marimo edit notebooks/tournament_elo.py
 | Notebook | Shows |
 |---|---|
 | `tournament_elo.py` | How the rating develops during each run |
+| `fow_elo.py` | The same for the Fog of War runs, with model cards, "what if" ratings and games against a checkpoint |
 | `policy_eval.py` | Drawing actions at random against always taking the best |
 | `sense_behavior.py` | Where a model looks, and when |
 | `rbc_games_explore.py` | The bot's games on the RBC server |

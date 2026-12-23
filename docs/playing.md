@@ -10,6 +10,15 @@ Then open <http://127.0.0.1:8000>. Each turn you first click where to look, then
 make your move. Enemy pieces are shown where you last saw them. This is for RBC
 only, and needs the `ui` extra (`uv sync --all-extras`).
 
+## Fog of War, in a notebook
+
+```sh
+uv run --group notebooks marimo edit notebooks/fow_elo.py
+```
+
+Pick a checkpoint and a colour under *Play against a model*. When the game is over,
+you can step through it and see what each side saw.
+
 ## On the RBC server
 
 The bot can play on the [official ladder](https://rbc.jhuapl.edu/). Put your bot
