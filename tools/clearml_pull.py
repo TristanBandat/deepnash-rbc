@@ -4,7 +4,9 @@
 The opposite of tools/clearml_backfill.py. For every version it fills
 ``checkpoints/v<version>/`` with config.json, clearml_task.json and the
 checkpoints that are missing here, and it updates the variant's ladder games
-(``results/tournament[_fow].jsonl``) from the newest finished ladder task.
+(``results/tournament[_fow].jsonl``) from the newest finished ladder task. For Fog of
+War it also fetches the second leaderboard (tools/leaderboard.py): its games, by the
+same rule, and the summary made from them.
 Nothing is deleted, on either side, and existing checkpoints are not downloaded
 again, so it is safe to rerun.
 
@@ -36,6 +38,8 @@ from deepnash_rbc.checkpoints import _version_key
 
 ROOT = Path(__file__).resolve().parent.parent
 LOOKUPS = 8  # server queries at the same time
+LEADERBOARD = "leaderboard_fow.jsonl"
+SUMMARY = "leaderboard_fow_summary.json"
 LADDER = {"rbc": "tournament.jsonl", "fow": "tournament_fow.jsonl"}
 
 
@@ -92,6 +96,20 @@ def update_ladder(remote: Path, local: Path, dry_run: bool) -> bool:
     return True
 
 
+def pull_leaderboard(results: Path, dry_run: bool) -> bool:
+    """The second leaderboard. Its summary is taken only together with its games."""
+    games = store.latest_leaderboard_file("fow", LEADERBOARD)
+    if games is None:
+        print(f"{LEADERBOARD}: no leaderboard task on the server")
+        return True
+    if not update_ladder(games, results / LEADERBOARD, dry_run):
+        return False
+    summary = store.latest_leaderboard_file("fow", SUMMARY)
+    if summary is not None and not dry_run:
+        shutil.copyfile(summary, results / SUMMARY)
+    return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -124,14 +142,17 @@ def main() -> int:
         for spec, models in zip(specs, found):
             pull_version(spec, ROOT / "checkpoints", args.dry_run, models, tasks)
 
+    ok = True
     if not args.no_ladder:
         name = LADDER[args.variant]
         remote = store.latest_ladder_results(args.variant, name)
         if remote is None:
             print(f"{name}: no finished ladder task on the server")
-        elif not update_ladder(remote, ROOT / "results" / name, args.dry_run):
-            return 1
-    return 0
+        else:
+            ok = update_ladder(remote, ROOT / "results" / name, args.dry_run)
+        if args.variant == "fow":
+            ok = pull_leaderboard(ROOT / "results", args.dry_run) and ok
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

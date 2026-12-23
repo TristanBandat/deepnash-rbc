@@ -170,19 +170,33 @@ def ladder_project(variant: str) -> str:
 def latest_ladder_results(variant: str, filename: str) -> Optional[Path]:
     """Download the results JSONL of the newest completed ladder task of
     ``variant`` that has one; None when there is none yet."""
+    return _latest_artifact(ladder_project(variant), filename, ["completed"])
+
+
+def leaderboard_project(variant: str) -> str:
+    return f"{tracking.base_project()}/{variant}/leaderboard"
+
+
+def latest_leaderboard_file(variant: str, filename: str) -> Optional[Path]:
+    """The same for the second leaderboard (scripts/clearml_leaderboard.py). Its
+    games are uploaded while it plays, so a stopped task counts too."""
+    return _latest_artifact(leaderboard_project(variant), filename,
+                            ["completed", "stopped", "failed"])
+
+
+def _latest_artifact(project: str, filename: str, status: list[str]) -> Optional[Path]:
+    # A project that does not exist yet has no tasks. Any error is raised: taken
+    # for "no results yet", it would start the shared file from nothing again.
     clearml = _clearml()
-    try:
-        ids = clearml.Task.query_tasks(
-            project_name=ladder_project(variant),
-            task_filter={"status": ["completed"], "order_by": ["-last_update"]})
-    except Exception:
-        return None
+    ids = clearml.Task.query_tasks(
+        project_name=project,
+        task_filter={"status": status, "order_by": ["-last_update"]})
     for tid in ids:
         task = clearml.Task.get_task(task_id=tid)
         art = task.artifacts.get(filename)
         if art is not None:
             local = art.get_local_copy(raise_on_error=True)
-            print(f"[store] ladder results from task {tid}")
+            print(f"[store] {filename} from task {tid}")
             return Path(local)
     return None
 

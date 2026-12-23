@@ -66,3 +66,18 @@ def test_default_takes_completed_runs_of_the_variant(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["clearml_pull.py", "--no-ladder"])
     assert P.main() == 0
     assert pulled == [("0.2.0", {1: "0.2.0"}), ("0.4.0", {1: "0.4.0"})]
+
+
+@pytest.mark.parametrize("local, ok, summary", [
+    ("a\n", True, "new"),        # games and summary are taken together
+    ("a\nc\n", False, "old"),   # games kept, so their summary is kept too
+])
+def test_leaderboard_summary_follows_its_games(tmp_path, monkeypatch, local, ok, summary):
+    server, results = tmp_path / "server", tmp_path / "results"
+    for folder, games, text in ((server, "a\nb\n", "new"), (results, local, "old")):
+        folder.mkdir()
+        (folder / P.LEADERBOARD).write_text(games)
+        (folder / P.SUMMARY).write_text(text)
+    monkeypatch.setattr(P.store, "latest_leaderboard_file", lambda _, name: server / name)
+    assert P.pull_leaderboard(results, dry_run=False) is ok
+    assert (results / P.SUMMARY).read_text() == summary

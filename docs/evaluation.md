@@ -37,6 +37,33 @@ results file. Each checkpoint's Elo also goes to its training run's task as
 `ladder/elo`. `--leaderboard-only --clearml` refreshes those numbers without
 playing.
 
+## Second leaderboard
+
+The tournament plays a new run against a few opponents, always from the normal start,
+where many games repeat one memorised line. `tools/leaderboard.py` is a smaller and
+stricter comparison for Fog of War:
+
+- Each run enters with three checkpoints: the last one and its two best others in the
+  tournament. A run keeps them once it has entered.
+- All of them play each other and the bots, 8 games per pairing from the normal start.
+- They also play from the held-out openings in `openings/fow_balanced_test.txt`, with
+  both colours and never against their own run: 10 of the 100 openings per pairing,
+  other ones for each pairing. `--openings-per-pair 100` plays them all.
+- The error bars come from drawing the pairings of runs again.
+- It also counts how often a model takes a free piece or the king, leaves its own open,
+  repeats a game, and whom it loses to most.
+
+```sh
+uv run python tools/leaderboard.py --dry-run
+uv run python tools/leaderboard.py --workers 16
+uv run --group notebooks marimo edit notebooks/fow_leaderboard.py
+```
+
+The games are in `results/leaderboard_fow.jsonl` and what is made from them in
+`results/leaderboard_fow_summary.json`. Only missing games are played. On ClearML,
+every Fog of War tournament queues `scripts/clearml_leaderboard.py`, which adds the new
+run, and `tools/clearml_pull.py` downloads both files.
+
 ## Move quality
 
 `deepnash-stockfish-eval` plays games and then has Stockfish grade each move on the

@@ -30,6 +30,9 @@ class RandomPlayer:
     def start(self, color: chess.Color) -> None:
         self.color = color
 
+    def watch(self, obs: Observation) -> None:
+        """A turn whose move is already decided (see fow/play.py)."""
+
     def choose_move(self, obs: Observation) -> chess.Move:
         return random.choice(obs.moves)
 
@@ -140,6 +143,9 @@ class StockfishPlayer(RandomPlayer):
             self._engine.configure({"Skill Level": self.skill_level})
         return self._engine.play(board, chess.engine.Limit(time=self.movetime),
                                  root_moves=moves).move
+
+    def watch(self, obs: Observation) -> None:
+        self.belief.update(obs)
 
     def choose_move(self, obs: Observation) -> chess.Move:
         self.belief.update(obs)

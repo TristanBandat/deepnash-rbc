@@ -18,7 +18,9 @@ Under the agent the script reads those parameters, then:
    those that have games scheduled,
 3. plays, reports the leaderboard, uploads the updated JSONL as its own
    artifact (the next ladder task starts from it), sends each checkpoint's Elo
-   to its training run, and prunes.
+   to its training run, and prunes,
+4. for Fog of War, queues the second leaderboard (scripts/clearml_leaderboard.py)
+   on its own queue (``queue``), which adds the new run to it.
 
 To seed the shared state from an existing local file, run once:
 
@@ -50,7 +52,7 @@ SCRIPT = "scripts/clearml_ladder.py"
 
 def ladder_params(variant: str, models: list[str], vs_top, baselines, pair_games: int,
                   workers: int, threshold: float, greedy: bool, seconds: float,
-                  keep_top: int) -> dict:
+                  keep_top: int, queue: str) -> dict:
     return {"ladder": Q.str_params({
         "variant": variant,
         "model": ",".join(m if m.startswith("v") else f"v{m}" for m in models),
@@ -58,6 +60,7 @@ def ladder_params(variant: str, models: list[str], vs_top, baselines, pair_games
         "baselines": ",".join(baselines or T.DEFAULT_BASELINES[variant]),
         "pair_games": pair_games, "workers": workers, "threshold": threshold,
         "greedy": greedy, "seconds": seconds, "keep_top": keep_top,
+        "queue": queue,
     })}
 
 
@@ -70,7 +73,7 @@ def enqueue_gauntlet(version: str, variant: str, tcfg: dict, queue: str,
         variant, [version], int(tcfg.get("incumbents", 5)),
         tcfg.get("baselines"), int(tcfg.get("pair_games", 8)),
         int(tcfg.get("workers", 8)), float(tcfg.get("threshold", 0.05)),
-        False, 900.0, int(tcfg.get("keep_top") or 0))
+        False, 900.0, int(tcfg.get("keep_top") or 0), queue)
     return Q.create_and_enqueue(
         store.ladder_project(variant), f"gauntlet v{version}", SCRIPT, params,
         queue, source, "testing", ["gauntlet", f"model:v{version}", "queued"],
@@ -143,7 +146,19 @@ def execute(task) -> None:
                     missing_ok=True)
             print(f"[ladder] v{version}: kept steps {sorted(keep)}, "
                   f"removed {n} checkpoint model(s)")
+
+    source, queue = Q.current_source(), p.get("queue")  # read now: finish closes the task
     tracking.finish(task, None)
+    if variant == "fow" and models and queue:
+        # after finish: the leaderboard reads this task's games once it is completed
+        import clearml_leaderboard
+
+        try:
+            tid = clearml_leaderboard.enqueue(queue, source, parent=task.id)
+        except Exception as e:  # the games are safe; the next gauntlet queues it again
+            print(f"[ladder] could not queue the leaderboard: {type(e).__name__}: {e}")
+        else:
+            print(f"[ladder] leaderboard task {tid} -> queue {queue}")
 
 
 def main() -> None:
@@ -177,7 +192,7 @@ def main() -> None:
         return
     params = ladder_params(args.variant, args.model, args.vs_top, args.baselines,
                            args.pair_games, args.workers, args.threshold,
-                           args.greedy, args.seconds, args.keep_top)
+                           args.greedy, args.seconds, args.keep_top, args.queue)
     tags = [f"variant:{args.variant}", "queued", *tracking.env_tags()]
     tags += [f"model:{m}" for m in params["ladder"]["model"].split(",") if m]
     name = "ladder " + args.variant + (" " + " ".join(args.model) if args.model else "")

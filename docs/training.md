@@ -230,7 +230,8 @@ existing checkpoints there with `tools/clearml_backfill.py`.
 
 `tools/clearml_pull.py` copies finished runs from the ClearML server to this
 computer: the checkpoints, `config.json` and `clearml_task.json` of each run, and
-the tournament games in `results/`.
+the tournament games in `results/`, with the
+[second leaderboard](evaluation.md#second-leaderboard) for Fog of War.
 
 ```sh
 uv run --extra clearml python tools/clearml_pull.py --dry-run   # list what is missing here
