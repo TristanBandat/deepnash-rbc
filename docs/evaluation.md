@@ -59,6 +59,10 @@ uv run python tools/leaderboard.py --workers 16
 uv run --group notebooks marimo edit notebooks/fow_leaderboard.py
 ```
 
+The notebook starts with a short summary in words and then answers one question per chart, in
+points out of 100 games. Runs that differ only in the seed count as one model. The Elo with its
+error bars and every single checkpoint are at the end, under Details.
+
 The games are in `results/leaderboard_fow.jsonl` and what is made from them in
 `results/leaderboard_fow_summary.json`. Only missing games are played. On ClearML,
 every Fog of War tournament queues `scripts/clearml_leaderboard.py`, which adds the new
