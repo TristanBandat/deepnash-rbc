@@ -18,6 +18,7 @@ Two [campaigns](training.md#campaigns) are prepared:
 | `sweep_fow_resnet.json` | 10 | Do the ResNet findings from RBC hold here? η 0.5 or 0.2; 8, 16 or 32 frames |
 | `sweep_fow_lstm.json` | 8 | LSTM and xLSTM, each with two learning rates |
 | `sweep_fow_bigger_mixer.json` | 10 | Does a bigger memory, or one per square, play better? LSTM and xLSTM (mLSTM only, mixed, sLSTM only) |
+| `sweep_fow_openings.json` | 3 | Does an xLSTM play better if half of its games start from [balanced openings](#training-from-balanced-openings)? |
 
 Checkpoints know which game they were trained on. The two games have separate
 ladders, and a checkpoint is refused on the wrong one.
@@ -59,6 +60,30 @@ starting positions, though not for any move the network learns from.
 uv run python tools/make_fow_openings.py --out openings/fow_balanced.txt \
     --exclude openings/fow_balanced_test.txt
 ```
+
+### Training from balanced openings
+
+From the normal start, half of the games between two models are over by move 6, and about
+40% are exact repeats of earlier ones. A model can win many of them with a few memorised
+lines, and it sees few other positions. `sweeps/sweep_fow_openings.json` tests whether
+other starting positions help. It has three runs, with seeds 0, 1 and 2:
+
+- **Model**: the same as v0.92.0, an xLSTM with one mLSTM and one sLSTM block and a memory
+  of width 64 for each square, trained for 120,000 steps.
+- **Change**: half of the self-play games (`train.fow_opening_share` 0.5) start from
+  `openings/fow_balanced.txt`, the other half from the normal position.
+- **Openings**: 5,000 lines of 4 to 12 moves per side, 7.6 on average, with White to move.
+  Each move was drawn from Stockfish's five best, at most 0.35 pawns below the best one.
+  Material is level, nobody is in check, and Stockfish rates the position within half a
+  pawn of equal. It sees the whole board, so in Fog of War one side may still have the
+  easier game.
+
+Compare them with v0.92.0 on the *openings* board of the
+[second leaderboard](evaluation.md#second-leaderboard), whose 100 test openings are not used
+for training. Besides the score, look at how often a model takes a free piece and how it
+does against `attacker`: better openings alone need not improve these. v0.92.0 is a single
+run, and two seeds of one model are typically 5 points out of 100 apart, so a small
+difference shows nothing.
 
 ## What the network sees
 

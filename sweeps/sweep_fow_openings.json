@@ -1,0 +1,87 @@
+{
+  "_comment": "Do Stockfish-balanced openings help a sequence model? Repeats v0.92.0 (mixed xLSTM, square tokens, seed 0, normal start only) with half of the self-play games starting from openings/fow_balanced.txt, which shares no line with the held-out test openings. The share of 0.5 is the one tested with the ResNet on 2026-12-20. Seeds 0 to 2; v0.92.0 is the only run without openings, so it is a one-seed control. Judge by the openings board of the second leaderboard.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 1,
+    "network.arch": "xlstm",
+    "network.channels": 128,
+    "network.blocks": 6,
+    "network.enc_blocks": 4,
+    "network.value_hidden": 128,
+    "network.mixer_dim": 128,
+    "network.mixer_layers": 2,
+    "network.max_seq": 512,
+    "network.nhead": 4,
+    "rnad.eta": 0.5,
+    "rnad.lr": 0.0001,
+    "rnad.lr_schedule": "constant",
+    "rnad.iteration_steps": 1000,
+    "rnad.neurd_clip": 2.5,
+    "rnad.full_action_neurd": true,
+    "rnad.gamma": 1.0,
+    "rnad.rho_clip": 1.0,
+    "rnad.c_clip": 1.0,
+    "rnad.value_coef": 1.0,
+    "rnad.grad_clip": 10.0,
+    "rnad.amp": true,
+    "train.total_iters": 120000,
+    "train.batch_trajectories": 32,
+    "train.buffer_capacity": 4096,
+    "train.checkpoint_every": 10000,
+    "train.async_actors": 16,
+    "train.drain_per_cycle": 64,
+    "train.traj_queue_size": 256,
+    "train.weight_broadcast_every": 20,
+    "train.fow_max_turns": 300,
+    "train.eval_every": 0,
+    "network.token": "square",
+    "network.square_dim": 64,
+    "network.square_global": true,
+    "network.square_readout_blocks": 1,
+    "network.xlstm_step": "recurrent",
+    "network.xlstm_slstm_at": [
+      1
+    ],
+    "network.xlstm_slstm_backend": "cuda",
+    "network.xlstm_conv_kernel": 4,
+    "train.seed": 0,
+    "train.max_batch_frames": 6000,
+    "train.fow_opening_share": 0.5,
+    "train.fow_opening_file": "openings/fow_balanced.txt"
+  },
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-s0",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-s1",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-s2",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 2
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
