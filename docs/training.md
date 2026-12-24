@@ -211,7 +211,9 @@ can be edited in the web interface, so a task can be cloned, changed and queued
 again. A queued run gets its version when a worker starts it: the largest
 version on the server, raised by the run's `bump`. It also
 uploads its checkpoints to the ClearML file server. A resume or fork downloads
-its starting checkpoint from there. With a `tournament` section, each finished
+its starting checkpoint from there. To extend a run of the same sweep, whose version is
+not known yet, give the later run `"resume": "after:NAME"`. It then continues the last
+checkpoint that the earlier run was meant to reach, and fails if that is missing. With a `tournament` section, each finished
 run queues its tournament on `cpu`, which then keeps only its best `keep_top`
 checkpoints.
 

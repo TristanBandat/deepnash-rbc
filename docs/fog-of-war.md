@@ -20,6 +20,7 @@ Two [campaigns](training.md#campaigns) are prepared:
 | `sweep_fow_bigger_mixer.json` | 10 | Does a bigger memory, or one per square, play better? LSTM and xLSTM (mLSTM only, mixed, sLSTM only) |
 | `sweep_fow_openings.json` | 3 | Does an xLSTM play better if half of its games start from [balanced openings](#training-from-balanced-openings)? |
 | `sweep_fow_encoder_depth.json` | 6 | Does a deeper encoder play better? The model and openings of `sweep_fow_openings.json`, which has 4 residual blocks, with 8 or 16 |
+| `sweep_fow_larger_xlstm.json` | 6 | The model with 8 encoder blocks and a larger xLSTM (128 per square, 4 blocks), first to 120,000 steps, then each run on to 240,000 |
 
 Checkpoints know which game they were trained on. The two games have separate
 ladders, and a checkpoint is refused on the wrong one.

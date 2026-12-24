@@ -39,7 +39,8 @@ def test_strip_resume():
                          ids=lambda p: p.stem)
 def test_fow_sweeps_are_valid(path):
     runs, tournament = train_campaign.load_sweep(path)
-    cfgs = [config_from_args(train_campaign.set_args(r.overrides)) for r in runs]
+    # an extension takes everything but its overrides from the run it continues
+    cfgs = [config_from_args(train_campaign.set_args(r.overrides)) for r in runs if not r.resume]
     assert {c.encoding.variant for c in cfgs} == {"fow"}
     assert len({r.name for r in runs}) == len(runs)
     T = train_campaign._tournament_mod()

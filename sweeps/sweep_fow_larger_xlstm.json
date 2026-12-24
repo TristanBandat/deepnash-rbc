@@ -1,0 +1,109 @@
+{
+  "_comment": "Does a larger square xLSTM play better, and does longer training help it? Square tokens of 128 instead of 64 and 4 blocks (mLSTM and sLSTM alternating) instead of 2, with 8 encoder blocks and half of the self-play games from the balanced openings. The control is the enc8 arm of sweep_fow_encoder_depth.json, same seeds. Then each run is extended in place from 120k to 240k steps, so the version has its checkpoints up to 120k as its own control.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 1,
+    "network.arch": "xlstm",
+    "network.channels": 128,
+    "network.blocks": 6,
+    "network.enc_blocks": 8,
+    "network.value_hidden": 128,
+    "network.mixer_dim": 128,
+    "network.mixer_layers": 4,
+    "network.max_seq": 512,
+    "network.nhead": 4,
+    "rnad.eta": 0.5,
+    "rnad.lr": 0.0001,
+    "rnad.lr_schedule": "constant",
+    "rnad.iteration_steps": 1000,
+    "rnad.neurd_clip": 2.5,
+    "rnad.full_action_neurd": true,
+    "rnad.gamma": 1.0,
+    "rnad.rho_clip": 1.0,
+    "rnad.c_clip": 1.0,
+    "rnad.value_coef": 1.0,
+    "rnad.grad_clip": 10.0,
+    "rnad.amp": true,
+    "train.total_iters": 120000,
+    "train.batch_trajectories": 32,
+    "train.buffer_capacity": 4096,
+    "train.checkpoint_every": 10000,
+    "train.async_actors": 16,
+    "train.drain_per_cycle": 64,
+    "train.traj_queue_size": 256,
+    "train.weight_broadcast_every": 20,
+    "train.fow_max_turns": 300,
+    "train.eval_every": 0,
+    "network.token": "square",
+    "network.square_dim": 128,
+    "network.square_global": true,
+    "network.square_readout_blocks": 1,
+    "network.xlstm_step": "recurrent",
+    "network.xlstm_slstm_at": [
+      1,
+      3
+    ],
+    "network.xlstm_slstm_backend": "cuda",
+    "network.xlstm_conv_kernel": 4,
+    "train.seed": 0,
+    "train.max_batch_frames": 3000,
+    "train.fow_opening_share": 0.5,
+    "train.fow_opening_file": "openings/fow_balanced.txt"
+  },
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s0",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s1",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s2",
+      "bump": "minor",
+      "overrides": {
+        "train.seed": 2
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s0-240k",
+      "resume": "after:fow-xlstm-mixed-sq128-L4-openings-enc8-s0",
+      "overrides": {
+        "train.total_iters": 240000
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s1-240k",
+      "resume": "after:fow-xlstm-mixed-sq128-L4-openings-enc8-s1",
+      "overrides": {
+        "train.total_iters": 240000
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s2-240k",
+      "resume": "after:fow-xlstm-mixed-sq128-L4-openings-enc8-s2",
+      "overrides": {
+        "train.total_iters": 240000
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}

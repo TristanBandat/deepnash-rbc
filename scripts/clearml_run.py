@@ -8,9 +8,13 @@ from any machine with ~/clearml.conf and this branch pushed:
     uv run --extra clearml python scripts/clearml_run.py --sweep sweeps/x.json --dry-run
     uv run --extra clearml python scripts/clearml_run.py --sweep sweeps/x.json --run NAME --queue gpu
 
+A run may have ``"resume": "after:NAME"`` to extend an earlier run of the same
+manifest. Its version is only known once that run starts, so the task stores
+``run/resume = task:<id>@<step>`` and looks the version up when it begins.
+
 Each run becomes one task. Its parameters are the editable inputs:
 
-    run/name, run/resume (v<version>), run/from (v<version>[@<step>]),
+    run/name, run/resume (v<version> or task:<id>@<step>), run/from (v<version>[@<step>]),
     run/bump (fresh/fork version bump), run/tournament (JSON, see below),
     run/ladder_queue (queue for the gauntlet; empty = no gauntlet),
     run/honour_idle (false: train around the clock, like train_campaign.py)
@@ -49,6 +53,8 @@ from deepnash_rbc import tracking  # noqa: E402
 from deepnash_rbc.checkpoints import existing_versions  # noqa: E402
 
 SCRIPT = "scripts/clearml_run.py"
+AFTER = "after:"  # manifest: extend an earlier run of the same sweep
+TASK = "task:"    # run/resume: the version that this task trained
 
 
 # ------------------------------------------------------------------ enqueue
@@ -91,24 +97,56 @@ def run_variant(run: "C.Run") -> str:
     return "rbc"
 
 
+def after(run: "C.Run", runs: list["C.Run"]) -> "C.Run | None":
+    """The earlier run that ``run`` extends with ``"resume": "after:NAME"``."""
+    if not (run.resume or "").startswith(AFTER):
+        return None
+    name = run.resume[len(AFTER):]
+    for r in runs[:runs.index(run)]:
+        if r.name == name and not r.resume:
+            return r
+    sys.exit(f"{run.name}: {name!r} is not an earlier new run of this sweep")
+
+
+def resolve_task(spec: str) -> str:
+    """``task:<id>@<step>`` -> ``v<version>@<step>``; other specs are unchanged."""
+    if not spec.startswith(TASK):
+        return spec
+    tid, _, step = spec[len(TASK):].partition("@")
+    for t in store.training_tasks():
+        if t["id"] == tid:
+            return f"v{t['version']}@{step}"
+    raise SystemExit(f"task {tid} has no version, so there is nothing to extend")
+
+
 def enqueue(args) -> None:
     runs, tcfg = C.load_sweep(args.sweep)
+    sources = {r.name: after(r, runs) for r in runs}
     if args.run:
         runs = [r for r in runs if r.name == args.run]
         if not runs:
             sys.exit(f"no run named {args.run!r} in {args.sweep}")
+        if sources[args.run]:
+            sys.exit(f"{args.run} extends {sources[args.run].name}, so queue both together")
     source = None if args.dry_run else Q.git_source(args.allow_dirty)
     tags = [f"sweep:{args.sweep.stem}", "queued", *tracking.env_tags()]
+    ids: dict[str, str] = {}
     for run in runs:
         params = run_params(run, tcfg, args.ladder_queue)
-        project = f"{tracking.base_project()}/{run_variant(run)}"
+        first = sources[run.name]
+        if first:
+            params["run"]["resume"] = (f"{TASK}{ids.get(first.name, '?')}"
+                                       f"@{first.overrides['train.total_iters']}")
+        project = f"{tracking.base_project()}/{run_variant(first or run)}"
         kind = "resume" if run.resume else "fork" if run.fork_from else "fresh"
         if args.dry_run:
-            print(f"{run.name}: {kind} -> {project} ({len(params['overrides'])} overrides)")
+            print(f"{run.name}: {kind} -> {project} ({len(params['overrides'])} overrides)"
+                  + (f", after {first.name}" if first else ""))
             continue
         tid = Q.create_and_enqueue(project, f"queued {run.name}", SCRIPT, params,
                                    args.queue, source, "training", tags + [kind],
                                    config=fresh_config(run))
+        ids[run.name] = tid
         print(f"{run.name}: task {tid} -> queue {args.queue}")
 
 
@@ -128,7 +166,7 @@ def execute(task) -> None:
     root = store.run_dir() / "checkpoints"
     root.mkdir(parents=True, exist_ok=True)
 
-    resume, fork = run.get("resume", ""), run.get("from", "")
+    resume, fork = resolve_task(run.get("resume", "")), run.get("from", "")
     base: dict = {}
     ckpt = None
     parent = None
