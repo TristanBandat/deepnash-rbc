@@ -1,0 +1,120 @@
+{
+  "_comment": "Does a deeper encoder help the square xLSTM? Same model and balanced openings as sweep_fow_openings.json (4 encoder blocks, the control), with 8 or 16 encoder blocks and the same three seeds. The encoder has been 4 blocks and 128 wide in every sequence model so far. max_batch_frames is lower because a deeper encoder needs more GPU memory per frame: it splits a batch into more pieces, whose gradients are added up, so the batch itself stays the same. Seed by seed, so stopping early still leaves complete pairs. Judge by the openings board of the second leaderboard.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 1,
+    "network.arch": "xlstm",
+    "network.channels": 128,
+    "network.blocks": 6,
+    "network.enc_blocks": 4,
+    "network.value_hidden": 128,
+    "network.mixer_dim": 128,
+    "network.mixer_layers": 2,
+    "network.max_seq": 512,
+    "network.nhead": 4,
+    "rnad.eta": 0.5,
+    "rnad.lr": 0.0001,
+    "rnad.lr_schedule": "constant",
+    "rnad.iteration_steps": 1000,
+    "rnad.neurd_clip": 2.5,
+    "rnad.full_action_neurd": true,
+    "rnad.gamma": 1.0,
+    "rnad.rho_clip": 1.0,
+    "rnad.c_clip": 1.0,
+    "rnad.value_coef": 1.0,
+    "rnad.grad_clip": 10.0,
+    "rnad.amp": true,
+    "train.total_iters": 120000,
+    "train.batch_trajectories": 32,
+    "train.buffer_capacity": 4096,
+    "train.checkpoint_every": 10000,
+    "train.async_actors": 16,
+    "train.drain_per_cycle": 64,
+    "train.traj_queue_size": 256,
+    "train.weight_broadcast_every": 20,
+    "train.fow_max_turns": 300,
+    "train.eval_every": 0,
+    "network.token": "square",
+    "network.square_dim": 64,
+    "network.square_global": true,
+    "network.square_readout_blocks": 1,
+    "network.xlstm_step": "recurrent",
+    "network.xlstm_slstm_at": [
+      1
+    ],
+    "network.xlstm_slstm_backend": "cuda",
+    "network.xlstm_conv_kernel": 4,
+    "train.seed": 0,
+    "train.max_batch_frames": 6000,
+    "train.fow_opening_share": 0.5,
+    "train.fow_opening_file": "openings/fow_balanced.txt"
+  },
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-enc8-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.enc_blocks": 8,
+        "train.max_batch_frames": 4000,
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-enc16-s0",
+      "bump": "minor",
+      "overrides": {
+        "network.enc_blocks": 16,
+        "train.max_batch_frames": 3000,
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-enc8-s1",
+      "bump": "minor",
+      "overrides": {
+        "network.enc_blocks": 8,
+        "train.max_batch_frames": 4000,
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-enc16-s1",
+      "bump": "minor",
+      "overrides": {
+        "network.enc_blocks": 16,
+        "train.max_batch_frames": 3000,
+        "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-enc8-s2",
+      "bump": "minor",
+      "overrides": {
+        "network.enc_blocks": 8,
+        "train.max_batch_frames": 4000,
+        "train.seed": 2
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-enc16-s2",
+      "bump": "minor",
+      "overrides": {
+        "network.enc_blocks": 16,
+        "train.max_batch_frames": 3000,
+        "train.seed": 2
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
