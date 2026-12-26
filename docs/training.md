@@ -209,7 +209,9 @@ uv run --extra clearml python scripts/clearml_ladder.py --variant fow --model v0
 Each run of the sweep file becomes a task. Its `run` and `overrides` parameters
 can be edited in the web interface, so a task can be cloned, changed and queued
 again. A queued run gets its version when a worker starts it: the largest
-version on the server, raised by the run's `bump`. It also
+version on the server, raised by the run's `bump`. To repeat a lost run under its old
+number, remove the `version:` tag from the old task and queue the run with
+`--run NAME --version 0.108.0`. A queued run also
 uploads its checkpoints to the ClearML file server. A resume or fork downloads
 its starting checkpoint from there. To extend a run of the same sweep, whose version is
 not known yet, give the later run `"resume": "after:NAME"`. It then continues the last

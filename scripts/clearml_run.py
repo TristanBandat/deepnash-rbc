@@ -16,6 +16,7 @@ Each run becomes one task. Its parameters are the editable inputs:
 
     run/name, run/resume (v<version> or task:<id>@<step>), run/from (v<version>[@<step>]),
     run/bump (fresh/fork version bump), run/tournament (JSON, see below),
+    run/version (use this free version instead of the next one, e.g. to redo a lost run),
     run/ladder_queue (queue for the gauntlet; empty = no gauntlet),
     run/honour_idle (false: train around the clock, like train_campaign.py)
     overrides/<section.field>   --set values, e.g. overrides/rnad.lr = 5e-5
@@ -58,13 +59,15 @@ TASK = "task:"    # run/resume: the version that this task trained
 
 
 # ------------------------------------------------------------------ enqueue
-def run_params(run: "C.Run", tcfg: dict | None, ladder_queue: str) -> dict:
+def run_params(run: "C.Run", tcfg: dict | None, ladder_queue: str,
+               version: str = "") -> dict:
     return {
         "run": Q.str_params({
             "name": run.name,
             "resume": f"v{run.resume}" if run.resume else "",
             "from": run.fork_from or "",
             "bump": run.bump,
+            "version": version,
             "tournament": json.dumps(tcfg) if tcfg else "",
             "ladder_queue": ladder_queue if tcfg else "",
             "honour_idle": False,
@@ -119,6 +122,15 @@ def resolve_task(spec: str) -> str:
     raise SystemExit(f"task {tid} has no version, so there is nothing to extend")
 
 
+def fixed_version(version: str, task_id: str) -> str:
+    """``run/version`` without its ``v``, unless another task already has it."""
+    version = version.lstrip("v")
+    other = [t["id"] for t in store.version_tasks(version) if t["id"] != task_id]
+    if other:
+        raise SystemExit(f"version {version} is taken by task {other[0]}")
+    return version
+
+
 def enqueue(args) -> None:
     runs, tcfg = C.load_sweep(args.sweep)
     sources = {r.name: after(r, runs) for r in runs}
@@ -128,11 +140,13 @@ def enqueue(args) -> None:
             sys.exit(f"no run named {args.run!r} in {args.sweep}")
         if sources[args.run]:
             sys.exit(f"{args.run} extends {sources[args.run].name}, so queue both together")
+    if args.version and (not args.run or runs[0].resume):
+        sys.exit("--version needs --run with a run that is not a resume")
     source = None if args.dry_run else Q.git_source(args.allow_dirty)
     tags = [f"sweep:{args.sweep.stem}", "queued", *tracking.env_tags()]
     ids: dict[str, str] = {}
     for run in runs:
-        params = run_params(run, tcfg, args.ladder_queue)
+        params = run_params(run, tcfg, args.ladder_queue, args.version)
         first = sources[run.name]
         if first:
             params["run"]["resume"] = (f"{TASK}{ids.get(first.name, '?')}"
@@ -185,8 +199,9 @@ def execute(task) -> None:
     if resume:
         version, kind = src, "resume"
     else:
-        version = store.next_free_version(run.get("bump") or "minor",
-                                          existing_versions(str(root)))
+        version = (fixed_version(run["version"], task.id) if run.get("version") else
+                   store.next_free_version(run.get("bump") or "minor",
+                                           existing_versions(str(root))))
         kind = "fork" if fork else "fresh"
         if fork:
             base["train.fork_source"] = f"v{src}@{step}"
@@ -225,6 +240,8 @@ def main() -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sweep", type=Path, help="sweep manifest to enqueue")
     ap.add_argument("--run", default=None, help="only this run of the manifest")
+    ap.add_argument("--version", default="",
+                    help="with --run: train as this free version, not the next one")
     ap.add_argument("--queue", default="gpu", help="training queue (default gpu)")
     ap.add_argument("--ladder-queue", default="cpu",
                     help="queue for the gauntlets after each run (default cpu)")

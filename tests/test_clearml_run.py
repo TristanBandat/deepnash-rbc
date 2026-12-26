@@ -17,7 +17,7 @@ def _sweep(tmp_path, runs):
     path.write_text(json.dumps({"defaults": {"encoding.variant": "fow",
                                              "train.total_iters": 120000}, "runs": runs}))
     return argparse.Namespace(sweep=path, run=None, dry_run=False, allow_dirty=False,
-                              queue="gpu", ladder_queue="cpu")
+                              queue="gpu", ladder_queue="cpu", version="")
 
 
 @pytest.fixture
@@ -61,3 +61,22 @@ def test_version_is_looked_up_when_the_run_starts(monkeypatch):
     assert R.resolve_task("") == ""
     with pytest.raises(SystemExit):
         R.resolve_task("task:z@120000")
+
+
+def test_fixed_version_is_stored_for_one_run(tmp_path, created):
+    args = _sweep(tmp_path, [{"name": "a", "overrides": {}}, {"name": "b", "overrides": {}}])
+    args.version = "0.8.0"
+    with pytest.raises(SystemExit):  # two runs cannot share a version
+        R.enqueue(args)
+    assert not created
+    args.run = "b"
+    R.enqueue(args)
+    assert [p["run"]["version"] for _, p in created] == ["0.8.0"]
+
+
+def test_fixed_version_must_be_free(monkeypatch):
+    monkeypatch.setattr(R.store, "training_tasks", lambda: [{"id": "x", "version": "0.9.0"}])
+    assert R.fixed_version("v0.8.0", "me") == "0.8.0"
+    assert R.fixed_version("0.9.0", "x") == "0.9.0"  # the task itself, started again
+    with pytest.raises(SystemExit):
+        R.fixed_version("0.9.0", "me")
