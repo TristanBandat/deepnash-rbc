@@ -1,0 +1,19 @@
+{
+  "_comment": "Timing and memory test, not a real run: how much slower is the small ResNet of v0.66.0 with 128 instead of 32 trajectories per learner step? 8000 steps cover the long games at the start and the shorter ones after them. Compare the speed over the same steps with v0.66.0.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 8,
+    "rnad.eta": 0.5,
+    "train.total_iters": 8000,
+    "train.checkpoint_every": 8000,
+    "train.seed": 0,
+    "train.batch_trajectories": 128
+  },
+  "runs": [
+    {
+      "name": "fow-resnet-h8-batch128-timing",
+      "bump": "patch",
+      "overrides": {}
+    }
+  ]
+}
