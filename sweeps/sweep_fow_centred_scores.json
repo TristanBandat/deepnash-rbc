@@ -1,0 +1,38 @@
+{
+  "_comment": "Does a Fog of War model learn more if the scores of the legal moves are centred before the NeuRD limit (rnad.neurd_center)? Without it the scores drift to the lower limit together and the limit drops most of the update for free captures. Controls: v0.66.0 (seed 0) and v0.70.0 (seed 1), the same 8-frame ResNet and length. Judge by the openings board of the second leaderboard, free captures and king captures.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 8,
+    "rnad.eta": 0.5,
+    "train.total_iters": 80000,
+    "train.checkpoint_every": 10000,
+    "train.seed": 0,
+    "rnad.neurd_center": true
+  },
+  "runs": [
+    {
+      "name": "fow-resnet-h8-centred-s0",
+      "overrides": {
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-resnet-h8-centred-s1",
+      "overrides": {
+        "train.seed": 1
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
