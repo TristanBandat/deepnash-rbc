@@ -37,3 +37,6 @@ results/rbc_games/histories/
 # Website built by zensical
 /site/
 /.cache/
+
+# Built Chipzen bot (deploy/chipzen/build.py)
+/build/
