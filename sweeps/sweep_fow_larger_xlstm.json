@@ -1,5 +1,5 @@
 {
-  "_comment": "Does a larger square xLSTM play better, and does longer training help it? Square tokens of 128 instead of 64 and 4 blocks (mLSTM and sLSTM alternating) instead of 2, with 8 encoder blocks and half of the self-play games from the balanced openings. The control is the enc8 arm of sweep_fow_encoder_depth.json, same seeds. Then each run is extended in place from 120k to 240k steps, so the version has its checkpoints up to 120k as its own control.",
+  "_comment": "Does a larger square xLSTM play better? Square tokens of 128 instead of 64 and 4 blocks (mLSTM and sLSTM alternating) instead of 2, with 8 encoder blocks and half of the self-play games from the balanced openings. The control is the enc8 arm of sweep_fow_encoder_depth.json, same seeds.",
   "defaults": {
     "encoding.variant": "fow",
     "encoding.history": 1,
@@ -70,27 +70,6 @@
       "bump": "minor",
       "overrides": {
         "train.seed": 2
-      }
-    },
-    {
-      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s0-240k",
-      "resume": "after:fow-xlstm-mixed-sq128-L4-openings-enc8-s0",
-      "overrides": {
-        "train.total_iters": 240000
-      }
-    },
-    {
-      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s1-240k",
-      "resume": "after:fow-xlstm-mixed-sq128-L4-openings-enc8-s1",
-      "overrides": {
-        "train.total_iters": 240000
-      }
-    },
-    {
-      "name": "fow-xlstm-mixed-sq128-L4-openings-enc8-s2-240k",
-      "resume": "after:fow-xlstm-mixed-sq128-L4-openings-enc8-s2",
-      "overrides": {
-        "train.total_iters": 240000
       }
     }
   ],

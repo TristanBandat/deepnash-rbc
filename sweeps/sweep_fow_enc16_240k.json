@@ -1,0 +1,24 @@
+{
+  "_comment": "Does longer training help the xLSTM with square tokens of 64, 16 encoder blocks and balanced openings? Extends v0.108.0 (seed 0, the best of its three seeds) in place from 120k to 240k steps, so its checkpoints up to 120k are the control. All other settings come from its own config.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-openings-enc16-s0-240k",
+      "resume": "v0.108.0",
+      "overrides": {
+        "train.total_iters": 240000
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
