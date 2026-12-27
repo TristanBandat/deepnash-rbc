@@ -94,13 +94,17 @@ def pair_openings(a: str, b: str, n_openings: int, count: int) -> list[int]:
 
 
 def missing_games(players: list[str], rows: list[dict], start_games: int,
-                  openings_per_pair: int, n_openings: int) -> list[tuple]:
+                  openings_per_pair: int, n_openings: int,
+                  versus: Optional[str] = None) -> list[tuple]:
     """``(a, b, [(board, opening, white), ...])`` for each pairing that has games
-    left, in a random order that is the same every time."""
+    left, in a random order that is the same every time. With ``versus``, only the
+    pairings of ``players`` with that one opponent."""
     done = Counter((r["board"], r["opening"], r["white"], r["black"])
                    for r in rows if r["winner"] != "error")
     out = []
-    for a, b in combinations(sorted(players), 2):
+    pairs = (combinations(sorted(players), 2) if versus is None else
+             [tuple(sorted((p, versus))) for p in sorted(players)])
+    for a, b in pairs:
         games = []
         for i, (white, black) in enumerate(((a, b), (b, a))):
             want = start_games // 2 + (i < start_games % 2)

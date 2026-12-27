@@ -68,6 +68,15 @@ The games are in `results/leaderboard_fow.jsonl` and what is made from them in
 every Fog of War tournament queues `scripts/clearml_leaderboard.py`, which adds the new
 run, and `tools/clearml_pull.py` downloads both files.
 
+The same checkpoints also play [misty](fog-of-war.md#misty), as many games as against any
+other opponent. misty needs a second per move, so its games are in a file of their own,
+`results/leaderboard_fow_misty.jsonl`, and not in the ratings. On ClearML, every leaderboard
+task queues `scripts/clearml_misty.py` for the games that are missing.
+
+```sh
+uv run --group fow-bench python tools/leaderboard.py --misty --workers 8
+```
+
 ## Move quality
 
 `deepnash-stockfish-eval` plays games and then has Stockfish grade each move on the

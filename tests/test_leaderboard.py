@@ -131,3 +131,21 @@ def test_bots_play_a_recorded_game(opening):
     assert row["winner"] != "error", row
     assert len(row["moves"].split()) == row["plies"] > 0
     assert row["white_counts"][0] + row["black_counts"][0] == row["plies"]
+
+
+def test_missing_games_against_one_opponent():
+    players = ["v0.1.0_10", "v0.1.0_20", "v0.2.0_10"]
+    tasks = L.missing_games(players, [], 4, 3, 100, versus="misty")
+    assert {frozenset(t[:2]) for t in tasks} == {frozenset((p, "misty")) for p in players}
+    assert all(len(g) == 4 + 6 for *_, g in tasks)
+    rows = [game(w, b if w == a else a, "black", board=board, opening=k)
+            for a, b, g in tasks for board, k, w in g]
+    assert L.missing_games(players, rows, 4, 3, 100, versus="misty") == []
+
+
+def test_misty_scores_count_the_model_not_misty():
+    import leaderboard as B
+
+    rows = [game("v0.1.0_10", "misty", "white"), game("misty", "v0.1.0_20", "white"),
+            game("misty", "v0.1.0_20", "draw"), game("misty", "v0.1.0_20", "error")]
+    assert B.misty_scores(rows) == {"start": {"v0.1.0": (50.0, 3)}}

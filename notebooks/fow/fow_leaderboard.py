@@ -240,13 +240,35 @@ def _(mo):
     The **bar** is the model's average, each **dot** one training run (seed). Dots far
     apart mean that luck in training matters more than the design. A single dot is a
     single run, so read it with care.
+
+    By **best run** shows how far a model can get, but it favours models with more seeds:
+    three tries have a better best than one. By **average** is the fairer comparison.
     """)
     return
 
 
 @app.cell
-def _(INK, alt, board_pick, family_colour, mo, model_score, pl, run_score):
-    _m = model_score.filter(pl.col("board") == board_pick.value)
+def _(mo):
+    order_pick = mo.ui.radio(options={"best run": "best", "average of the runs": "score"},
+                             value="best run", inline=True, label="**Order by**")
+    order_pick
+    return (order_pick,)
+
+
+@app.cell
+def _(board_pick, model_score, order_pick, pl, run_score):
+    # The models of the chosen start in the chosen order, also for the chart against the bots.
+    ordered = (
+        model_score.filter(pl.col("board") == board_pick.value)
+        .join(run_score.group_by("board", "model").agg(pl.col("score").max().alias("best")),
+              on=["board", "model"])
+        .sort(order_pick.value, "score", "model", descending=[True, True, False]))
+    return (ordered,)
+
+
+@app.cell
+def _(INK, alt, board_pick, family_colour, mo, order_pick, ordered, pl, run_score):
+    _m = ordered
     _r = run_score.filter(pl.col("board") == board_pick.value)
     _y = alt.Y("model:N", sort=_m["model"].to_list(), title=None,
                axis=alt.Axis(labelLimit=260, labelFontSize=12, ticks=False, domain=False))
@@ -254,17 +276,27 @@ def _(INK, alt, board_pick, family_colour, mo, model_score, pl, run_score):
                scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(tickCount=10))
     _bars = alt.Chart(_m).mark_bar(opacity=0.35, height=14, cornerRadiusEnd=4).encode(
         x=_x, y=_y, color=family_colour,
-        tooltip=["model", alt.Tooltip("score:Q", format=".1f"), "seeds", "runs"])
+        tooltip=["model", alt.Tooltip("score:Q", title="average", format=".1f"),
+                 alt.Tooltip("best:Q", title="best run", format=".1f"), "seeds", "runs"])
     _dots = alt.Chart(_r).mark_circle(size=75, opacity=1, stroke="white", strokeWidth=1).encode(
         x=_x, y=_y, color=family_colour,
         tooltip=["run", "model", "seed", alt.Tooltip("score:Q", format=".1f"), "games"])
-    _text = alt.Chart(_m).mark_text(align="left", color=INK, fontSize=12).encode(
-        x=alt.value(655), y=_y, text=alt.Text("score:Q", format=".0f"))
+    # both numbers, the one that sets the order in bold
+    _text = alt.layer(*[
+        _layer for _at, _col, _head in ((680, "best", "best"), (742, "score", "average"))
+        for _weight in ["bold" if _col == order_pick.value else "normal"]
+        for _layer in (
+            alt.Chart(_m).mark_text(align="right", color=INK, fontSize=12, fontWeight=_weight)
+            .encode(x=alt.value(_at), y=_y, text=alt.Text(f"{_col}:Q", format=".0f")),
+            alt.Chart(pl.DataFrame({"t": [_head]})).mark_text(
+                align="right", color=INK, fontSize=12, fontWeight=_weight)
+            .encode(x=alt.value(_at), y=alt.value(-10), text="t:N"))])
     _even = alt.Chart(pl.DataFrame({"x": [50]})).mark_rule(
         color=INK, strokeDash=[4, 4]).encode(x="x:Q")
-    mo.ui.altair_chart((_bars + _even + _dots + _text).properties(
+    strength_chart = mo.ui.altair_chart((_bars + _even + _dots + _text).properties(
         width=640, height=alt.Step(24)), chart_selection=False, legend_selection=False)
-    return
+    strength_chart
+    return (strength_chart,)
 
 
 @app.cell
@@ -286,41 +318,129 @@ def _(mo):
     mo.md("""
     ## Can the models beat the simple bots?
 
-    Points out of 100 games against each bot. Blue: the model wins more; orange: the bot
-    wins more. **Attacker** only takes what it sees, **random** plays any legal move.
-    From the normal start one memorised line can decide every game against stockfish, so
-    trust the unfamiliar openings more.
+    One panel per bot, for the start chosen above. The **bar** is the model's average, each
+    **dot** one training run. Past the dashed line at 50 the model wins more than the bot
+    (blue), before it the bot wins more (orange). The order is that of the chart above, so a
+    model high up with a short bar beats other models but not the bot.
+
+    **Attacker** only takes what it sees, **random** plays any legal move. From the normal
+    start one memorised line can decide every game against stockfish, so trust the
+    unfamiliar openings more.
     """)
     return
 
 
 @app.cell
-def _(BLUE, BOARD_NAME, BOTS, GREY, ORANGE, alt, mo, model_score, pl, sides):
-    _t = (sides.filter(~pl.col("bot"), pl.col("rival_bot"))
-          .group_by("board", "model", "rival")
-          .agg((100 * pl.col("points").mean()).alias("score"), pl.len().alias("games")))
-    _first = model_score["board"][0]
-    _order = model_score.filter(pl.col("board") == _first)["model"].to_list()
+def _(BLUE, INK, ORANGE, alt, board_pick, mo, ordered, pl, sides):
+    _runs = (sides.filter(~pl.col("bot"), pl.col("rival_bot"),
+                          pl.col("board") == board_pick.value)
+             .group_by("model", "run", "seed", "rival")
+             .agg((100 * pl.col("points").mean()).alias("score"), pl.len().alias("games")))
+    # like model_score: the mean of the runs
+    _means = _runs.group_by("model", "rival").agg(
+        pl.col("score").mean(), pl.len().alias("seeds"), pl.col("games").sum())
+    _order = ordered["model"].to_list()
     _panels = []
-    for _b in [b for b in BOARD_NAME if b in set(_t["board"])]:
-        _base = alt.Chart(_t.filter(pl.col("board") == _b)).encode(
-            x=alt.X("rival:N", sort=BOTS, title=None,
-                    axis=alt.Axis(orient="top", labelAngle=0, labelFontSize=12, ticks=False,
-                                  domain=False)),
-            y=alt.Y("model:N", sort=_order, title=None,
-                    axis=alt.Axis(labelLimit=260, labelFontSize=12, labels=not _panels,
-                                  ticks=False, domain=False)),
-            tooltip=["model", "rival", alt.Tooltip("score:Q", format=".0f"), "games"])
-        _panels.append((
-            _base.mark_rect(stroke="white", strokeWidth=2).encode(
-                color=alt.Color("score:Q", legend=None, scale=alt.Scale(
-                    domain=[0, 50, 100], range=[ORANGE, "#efefef", BLUE], interpolate="rgb")))
-            + _base.mark_text(fontSize=12, color="#191919").encode(
-                text=alt.Text("score:Q", format=".0f"))
-        ).properties(width=270, height=alt.Step(24),
-                     title=alt.Title(BOARD_NAME[_b].capitalize(), anchor="middle")))
-    mo.ui.altair_chart(alt.hconcat(*_panels, spacing=20), chart_selection=False)
+    for _bot in ["attacker", "stockfish", "random"]:  # the hard ones first
+        _m, _r = _means.filter(pl.col("rival") == _bot), _runs.filter(pl.col("rival") == _bot)
+        if not _m.height:
+            continue
+        _y = alt.Y("model:N", sort=_order, title=None, axis=alt.Axis(
+            labelLimit=260, labelFontSize=12, labels=not _panels, ticks=False, domain=False))
+        _x = alt.X("score:Q", title="points out of 100 games", scale=alt.Scale(domain=[0, 100]),
+                   axis=alt.Axis(values=[0, 25, 50, 75, 100]))
+        _colour = alt.condition("datum.score > 50", alt.value(BLUE), alt.value(ORANGE))
+        _bars = alt.Chart(_m).mark_bar(opacity=0.35, height=14, cornerRadiusEnd=4).encode(
+            x=_x, y=_y, color=_colour,
+            tooltip=["model", alt.Tooltip("score:Q", format=".0f"), "seeds", "games"])
+        _dots = alt.Chart(_r).mark_circle(
+            size=60, opacity=1, stroke="white", strokeWidth=1).encode(
+            x=_x, y=_y, color=_colour,
+            tooltip=["run", "model", "seed", alt.Tooltip("score:Q", format=".0f"), "games"])
+        _text = alt.Chart(_m).mark_text(align="right", color=INK, fontSize=12).encode(
+            x=alt.value(250), y=_y, text=alt.Text("score:Q", format=".0f"))
+        _even = alt.Chart(pl.DataFrame({"x": [50]})).mark_rule(
+            color=INK, strokeDash=[4, 4]).encode(x="x:Q")
+        _wins, _best = (_m["score"] > 50).sum(), _m["score"].max()
+        _panels.append((_bars + _even + _dots + _text).properties(
+            width=220, height=alt.Step(24), title=alt.Title(
+                f"Against {_bot}", anchor="start", fontSize=14,
+                subtitle=f"{_wins} of {_m.height} models win more, best {_best:.0f}",
+                subtitleFontSize=12, subtitleColor=INK)))
+    bot_chart = mo.ui.altair_chart(alt.hconcat(*_panels, spacing=36),
+                                   chart_selection=False, legend_selection=False)
+    bot_chart
+    return (bot_chart,)
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## How do the models do against misty?
+
+    **misty** is the strongest opponent here: it keeps track of every position that is still
+    possible and searches them for a second per move. Same models, same order and same start
+    as in the two charts above. Left: points out of 100 games, on a **shorter axis** than
+    above when all scores are low. Right: how long the games last (a move is one turn of each
+    side). The **bar** is the model's average, each **dot** one training run.
+
+    With scores near 0 this shows how far away misty is, not which model is better.
+    """)
     return
+
+
+@app.cell
+def _(Path, board_pick, folder_input, info, json, mo, pl):
+    _path = Path(folder_input.value) / "leaderboard_fow_misty.jsonl"
+    mo.stop(not _path.exists(), mo.callout(mo.md(
+        f"No `{_path.name}` here yet. Fetch it with "
+        "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`."), kind="warn"))
+    _rows = []
+    with _path.open() as _f:
+        for _line in _f:
+            _r = json.loads(_line)
+            _mine = "black" if _r["white"] == "misty" else "white"
+            _run = _r[_mine].rsplit("_", 1)[0]
+            if _r["winner"] == "error" or _r["board"] != board_pick.value or _run not in info:
+                continue
+            _rows.append({
+                "run": _run, "model": info[_run]["model"], "seed": info[_run]["seed"],
+                "points": 50.0 if _r["winner"] == "draw" else 100.0 * (_r["winner"] == _mine),
+                "moves": _r["plies"] / 2})
+    mo.stop(not _rows, mo.md("*No games against misty from this start yet.*"))
+    misty_runs = pl.DataFrame(_rows, infer_schema_length=None).group_by(
+        "model", "run", "seed").agg(pl.col("points", "moves").mean(), pl.len().alias("games"))
+    return (misty_runs,)
+
+
+@app.cell
+def _(INK, alt, family_colour, misty_runs, mo, ordered, pl):
+    _runs = misty_runs.join(ordered.select("model", "family"), on="model")
+    _means = _runs.group_by("model", "family").agg(
+        pl.col("points", "moves").mean(), pl.len().alias("seeds"), pl.col("games").sum())
+    _order = [m for m in ordered["model"] if m in set(_means["model"])]
+    _panels = []
+    for _col, _title, _least in (("points", "points out of 100 games", 10),
+                                 ("moves", "moves until the game is over", 10)):
+        _x = alt.X(f"{_col}:Q", title=_title, scale=alt.Scale(
+            domain=[0, max(_least, 1.1 * _runs[_col].max())], nice=True))
+        _y = alt.Y("model:N", sort=_order, title=None, axis=alt.Axis(
+            labelLimit=260, labelFontSize=12, labels=not _panels, ticks=False, domain=False))
+        _bars = alt.Chart(_means).mark_bar(opacity=0.35, height=14, cornerRadiusEnd=4).encode(
+            x=_x, y=_y, color=family_colour,
+            tooltip=["model", alt.Tooltip(f"{_col}:Q", format=".1f"), "seeds", "games"])
+        _dots = alt.Chart(_runs).mark_circle(
+            size=60, opacity=1, stroke="white", strokeWidth=1).encode(
+            x=_x, y=_y, color=family_colour,
+            tooltip=["run", "model", "seed", alt.Tooltip(f"{_col}:Q", format=".1f"), "games"])
+        _text = alt.Chart(_means).mark_text(align="right", color=INK, fontSize=12).encode(
+            x=alt.value(375), y=_y,
+            text=alt.Text(f"{_col}:Q", format=".1f" if _col == "points" else ".0f"))
+        _panels.append((_bars + _dots + _text).properties(width=340, height=alt.Step(24)))
+    misty_chart = mo.ui.altair_chart(alt.hconcat(*_panels, spacing=36),
+                                     chart_selection=False, legend_selection=False)
+    misty_chart
+    return (misty_chart,)
 
 
 @app.cell
@@ -495,6 +615,111 @@ def _(BLUE, BOARD_NAME, INK, ORANGE, alt, mo, pl, sides):
         y=alt.Y("over:Q", title="games already over, of 100", scale=alt.Scale(domain=[0, 100])),
         color=_col, tooltip=["from", "moves", alt.Tooltip("over:Q", format=".0f")],
     ).properties(width=640, height=260), chart_selection=False, legend_selection=False)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## Which model defends best?
+
+    Longer games alone do not show it: a game between two models also gets long when neither
+    takes a king it could take. **Leaves its king open** counts the mistake itself: how
+    often the king can be taken after the model's move although another move would have
+    prevented it (the model may not have seen the threat). The lengths are split by who won.
+
+    Best at the top. The **large dot** is the model's average, the small ones are its
+    training runs. The axis does **not** start at 0, so look at the numbers for the size of a
+    gap.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    defence_pick = mo.ui.radio(
+        options=["Leaves its king open", "Losses to attacker", "Games it loses", "Games it wins"],
+        value="Leaves its king open", inline=True, label="**Show**")
+    defence_pick
+    return (defence_pick,)
+
+
+@app.cell
+def _(board_pick, habits, pl, sides):
+    _s = sides.filter(~pl.col("bot"), pl.col("board") == board_pick.value,
+                      pl.col("run") != pl.col("rival"))
+    _nets, _won, _lost = ~pl.col("rival_bot"), pl.col("points") == 1, pl.col("points") == 0
+
+    def _length(*which):
+        return _s.filter(*which).group_by("run", "model").agg(
+            (pl.col("plies").mean() / 2).alias("value"), pl.len().alias("games"))
+
+    # name -> (axis title, is less better, one row per run)
+    defence = {
+        "Leaves its king open": (
+            "times its king is left open, of 100 moves (less is better)", True,
+            habits.filter(pl.col("board") == board_pick.value)
+            .join(_s.select("run", "model").unique(), on="run")
+            .select("run", "model", pl.col("leaves its king open").alias("value"))),
+        "Losses to attacker": (
+            "moves until it has lost to attacker (more is better)", False,
+            _length(pl.col("rival") == "attacker", _lost)),
+        "Games it loses": (
+            "moves until it has lost to another model (more is better)", False,
+            _length(_nets, _lost)),
+        "Games it wins": (
+            "moves until it has beaten another model (less is better)", True,
+            _length(_nets, _won)),
+    }
+    return (defence,)
+
+
+@app.cell
+def _(INK, alt, defence, defence_pick, family_colour, mo, ordered, pl):
+    _title, _less, _d = defence[defence_pick.value]
+    _d = _d.join(ordered.select("model", "family"), on="model")
+    _m = (_d.group_by("model", "family")
+          .agg(pl.col("value").mean(), pl.col("value").min().alias("low"),
+               pl.col("value").max().alias("high"), pl.len().alias("seeds"))
+          .sort("value", "model", descending=[not _less, False]))
+    _pad = 0.05 * ((_d["value"].max() - _d["value"].min()) or 1)
+    _scale = alt.Scale(domain=[_d["value"].min() - _pad, _d["value"].max() + _pad], nice=True,
+                       zero=False)
+    _x = alt.X("value:Q", title=_title, scale=_scale, axis=alt.Axis(tickCount=8))
+    _y = alt.Y("model:N", sort=_m["model"].to_list(), title=None, axis=alt.Axis(
+        labelLimit=260, labelFontSize=13, ticks=False, domain=False, grid=True,
+        gridColor="#eeeeee"))
+    _tip = alt.Tooltip("value:Q", title=defence_pick.value, format=".1f")
+    _range = alt.Chart(_m).mark_rule(strokeWidth=3, opacity=0.35).encode(
+        x=alt.X("low:Q", scale=_scale, title=_title), x2="high:Q", y=_y, color=family_colour)
+    _runs = alt.Chart(_d).mark_circle(size=45, opacity=0.6).encode(
+        x=_x, y=_y, color=family_colour, tooltip=["run", "model", _tip])
+    _mean = alt.Chart(_m).mark_circle(size=190, opacity=1, stroke="white", strokeWidth=2).encode(
+        x=_x, y=_y, color=family_colour, tooltip=["model", _tip, "seeds"])
+    _text = alt.Chart(_m).mark_text(align="right", color=INK, fontSize=13).encode(
+        x=alt.value(680), y=_y, text=alt.Text("value:Q", format=".1f"))
+    defence_chart = mo.ui.altair_chart((_range + _runs + _mean + _text).properties(
+        width=640, height=alt.Step(26)), chart_selection=False, legend_selection=False)
+    defence_chart
+    return (defence_chart,)
+
+
+@app.cell
+def _(BOARD_NAME, board_pick, defence, mo, pl, run_score):
+    _score = run_score.filter(pl.col("board") == board_pick.value).select("run", "score")
+    _lines = []
+    for _name, (_, _, _d) in defence.items():
+        _r = _d.join(_score, on="run").select(pl.corr("value", "score", method="spearman")).item()
+        _r = 0 if _r is None else _r
+        _link = "strong" if abs(_r) >= 0.7 else "some" if abs(_r) >= 0.4 else "little or no"
+        _lines.append(f"| {_name} | {_r:+.2f} | {_link} |")
+    mo.md(f"""
+    **Do the stronger runs differ here?** Rank correlation with the points against the other
+    models, from the {BOARD_NAME[board_pick.value]}. Plus: stronger runs have more of it.
+
+    | | correlation | link |
+    |---|---|---|
+    """ + "\n    ".join(_lines))
     return
 
 

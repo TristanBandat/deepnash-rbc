@@ -15,6 +15,13 @@ to, so an interrupted run continues and a new run plays only its own pairings;
 and the ratings and habits made from it, results/leaderboard_fow_summary.json,
 which notebooks/fow/fow_leaderboard.py shows. scripts/clearml_leaderboard.py does the
 same as a ClearML task after each gauntlet.
+
+    uv run --group fow-bench python tools/leaderboard.py --misty
+
+plays the same checkpoints against misty instead, with the same number of games per
+checkpoint. misty needs a second per move, so these games have their own file,
+results/leaderboard_fow_misty.jsonl, and are not in the ratings. On ClearML,
+scripts/clearml_misty.py plays them after each leaderboard task.
 """
 
 from __future__ import annotations
@@ -37,6 +44,7 @@ from deepnash_rbc.analysis import leaderboard as L  # noqa: E402
 LADDER = "tournament_fow.jsonl"
 GAMES = "leaderboard_fow.jsonl"
 SUMMARY = "leaderboard_fow_summary.json"
+MISTY, MISTY_GAMES = "misty", "leaderboard_fow_misty.jsonl"
 OPENINGS = ROOT / "openings" / "fow_balanced_test.txt"
 BOTS = ("random", "attacker", "stockfish")
 DEFAULTS = {"start_games": 8, "openings_per_pair": 10, "workers": 8, "threshold": 0.05}
@@ -116,6 +124,35 @@ def print_summary(summary: dict) -> None:
                   f"[{r['low']:.0f}, {r['high']:.0f}]  {r['score']:.2f} of {r['games']}")
 
 
+def check_misty() -> None:
+    """Fail now rather than in every game if misty or its engine is missing."""
+    from deepnash_rbc.eval import _ensure_stockfish
+    from deepnash_rbc.fow.opponents import make_fow_opponent
+
+    _ensure_stockfish()
+    make_fow_opponent(MISTY)
+
+
+def misty_scores(rows: list[dict]) -> dict[str, dict[str, tuple[float, int]]]:
+    """Per board and run: points out of 100 against misty, and the games."""
+    points: dict = {}
+    for r in rows:
+        if r["winner"] == "error":
+            continue
+        color = "black" if r["white"] == MISTY else "white"
+        got = 0.5 if r["winner"] == "draw" else float(r["winner"] == color)
+        points.setdefault(r["board"], {}).setdefault(L.run_of(r[color]), []).append(got)
+    return {b: {run: (100 * sum(g) / len(g), len(g)) for run, g in runs.items()}
+            for b, runs in points.items()}
+
+
+def print_misty(rows: list[dict]) -> None:
+    for board, runs in misty_scores(rows).items():
+        print(f"\n=== {board}: points out of 100 against misty ===")
+        for run, (score, n) in sorted(runs.items(), key=lambda x: -x[1][0]):
+            print(f"{run:<12} {score:>5.1f} of {n} games")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -129,6 +166,8 @@ def main() -> None:
     ap.add_argument("--threshold", type=float, default=DEFAULTS["threshold"])
     ap.add_argument("--results", type=Path, default=ROOT / "results",
                     help="folder of the games and the summary")
+    ap.add_argument("--misty", action="store_true",
+                    help="play these checkpoints against misty (see above)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--summary-only", action="store_true")
     args = ap.parse_args()
@@ -144,11 +183,14 @@ def main() -> None:
     entered = {r[s] for r in rows for s in ("white", "black")}
     selection = L.select(ladder, files, entered)
     names = L.players_of(selection, BOTS)
+    if args.misty:
+        names, out = L.players_of(selection, []), args.results / MISTY_GAMES
+        rows = T.read_rows(out) if out.exists() else []
     settings = {"start_games": args.start_games, "threshold": args.threshold,
                 "openings_per_pair": args.openings_per_pair}
     if not args.summary_only:
         tasks = L.missing_games(names, rows, args.start_games, args.openings_per_pair,
-                                n_openings())
+                                n_openings(), MISTY if args.misty else None)
         print(f"{len(selection)} runs, {len(names)} players, "
               f"{sum(len(g) for *_, g in tasks)} games to play in {len(tasks)} pairings "
               f"({len(rows)} played)")
@@ -157,8 +199,13 @@ def main() -> None:
                 print(f"  {run}: {d['steps']} (last {d['last']})")
             return
         args.results.mkdir(parents=True, exist_ok=True)
-        play(tasks, {n: files.get(n, n) for n in names}, rows, out, args.workers,
-             args.threshold)
+        if args.misty:
+            check_misty()
+        play(tasks, {n: files.get(n, n) for n in [*names, *([MISTY] if args.misty else [])]},
+             rows, out, args.workers, args.threshold)
+    if args.misty:
+        print_misty(rows)
+        return
     print_summary(write_summary(rows, selection, settings, args.results / SUMMARY))
 
 

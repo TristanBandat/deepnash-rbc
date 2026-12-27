@@ -6,7 +6,7 @@ The opposite of tools/clearml_backfill.py. For every version it fills
 checkpoints that are missing here, and it updates the variant's ladder games
 (``results/tournament[_fow].jsonl``) from the newest finished ladder task. For Fog of
 War it also fetches the second leaderboard (tools/leaderboard.py): its games, by the
-same rule, and the summary made from them.
+same rule, the summary made from them, and the games against misty.
 Nothing is deleted, on either side, and existing checkpoints are not downloaded
 again, so it is safe to rerun.
 
@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOOKUPS = 8  # server queries at the same time
 LEADERBOARD = "leaderboard_fow.jsonl"
 SUMMARY = "leaderboard_fow_summary.json"
+MISTY = "leaderboard_fow_misty.jsonl"
 LADDER = {"rbc": "tournament.jsonl", "fow": "tournament_fow.jsonl"}
 
 
@@ -110,6 +111,15 @@ def pull_leaderboard(results: Path, dry_run: bool) -> bool:
     return True
 
 
+def pull_misty(results: Path, dry_run: bool) -> bool:
+    """The games of the same checkpoints against misty."""
+    games = store.latest_misty_games("fow", MISTY)
+    if games is None:
+        print(f"{MISTY}: no misty task with games on the server")
+        return True
+    return update_ladder(games, results / MISTY, dry_run)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -152,6 +162,7 @@ def main() -> int:
             ok = update_ladder(remote, ROOT / "results" / name, args.dry_run)
         if args.variant == "fow":
             ok = pull_leaderboard(ROOT / "results", args.dry_run) and ok
+            ok = pull_misty(ROOT / "results", args.dry_run) and ok
     return 0 if ok else 1
 
 

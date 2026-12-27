@@ -69,9 +69,8 @@ class MistyPlayer:
             visibility_mask=chess.SquareSet(view.mask), visible_pieces=pieces,
             own_capture_square=lost, opp_capture_landing_square=landing)
 
-    def choose_move(self, obs: Observation) -> chess.Move:
-        from fow_chess.selfplay import PerspectiveView
-
+    def watch(self, obs: Observation) -> None:
+        """What changed since our last turn, for misty's set of possible positions."""
         if obs.last_move is not None:
             after = _board_of(self._own, self.color)
             after.turn = self.color
@@ -87,6 +86,11 @@ class MistyPlayer:
         rank = 0 if self.color == chess.WHITE else 7
         self._rights = sum(chess.BB_SQUARES[chess.square(f, rank)]
                            for f, right in zip((7, 0), obs.castling) if right)
+
+    def choose_move(self, obs: Observation) -> chess.Move:
+        from fow_chess.selfplay import PerspectiveView
+
+        self.watch(obs)
         now = self._observation(obs.now, obs.own)
         return self._strategy.pick_move(PerspectiveView(
             perspective=self.color, own_legal_moves=list(obs.moves),

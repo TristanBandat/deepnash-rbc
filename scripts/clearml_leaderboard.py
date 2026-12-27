@@ -11,7 +11,8 @@ the leaderboard follows the ladder. The task
 2. picks three checkpoints of every run on the ladder and plays only the games
    that are missing, so a new run costs only its own pairings,
 3. uploads both files as artifacts, the games also every ten minutes: a task that
-   was stopped is continued by the next one.
+   was stopped is continued by the next one,
+4. queues the games against misty (scripts/clearml_misty.py) for what is new.
 
 Its ``leaderboard/*`` parameters are the options below. Like ladder tasks, these
 must run one at a time (one CPU agent), or games would be lost.
@@ -53,7 +54,7 @@ def enqueue(queue: str, source: dict, parent: Optional[str] = None, **params) ->
         return None
     return Q.create_and_enqueue(
         store.leaderboard_project(VARIANT), "leaderboard fow", SCRIPT,
-        {"leaderboard": Q.str_params({**DEFAULTS, **params})}, queue, source,
+        {"leaderboard": Q.str_params({**DEFAULTS, **params, "queue": queue})}, queue, source,
         "testing", [f"variant:{VARIANT}", "queued"], parent=parent)
 
 
@@ -66,6 +67,37 @@ def _shared(find, name: str, work: Path) -> list[dict]:
         return []
     shutil.copyfile(found, out)
     return T.read_rows(out)
+
+
+def download(tasks: list[tuple], selection: dict, field: dict, ck: Path) -> dict[str, str]:
+    """Fetch the checkpoints that have games to play. Returns player -> path."""
+    players = {}
+    needed = {n for a, b, _ in tasks for n in (a, b)}
+    training = store.training_tasks(VARIANT)
+    for run, d in selection.items():
+        version = run[1:]
+        steps = [s for s in d["steps"] if f"{run}_{s}" in needed]
+        if steps:
+            store.fetch_version(version, ck, steps, tasks=training,
+                                models={s: field[f"{run}_{s}"][2] for s in steps})
+        for s in d["steps"]:
+            players[f"{run}_{s}"] = str(ck / run / f"deepnash_async_v{version}_{s}.pt")
+    return players
+
+
+def uploader(task, total: int, name: str, out: Path):
+    """Reports the progress, and uploads the games every ten minutes."""
+    progress = tracking.ProgressReporter(task, total, unit="games") if total else None
+    uploaded = time.time()
+
+    def on_progress(done: int) -> None:
+        nonlocal uploaded
+        progress.update(done)
+        if time.time() - uploaded > UPLOAD_EVERY:
+            task.upload_artifact(name, artifact_object=str(out), wait_on_upload=True)
+            uploaded = time.time()
+
+    return on_progress
 
 
 def execute(task) -> None:
@@ -91,29 +123,9 @@ def execute(task) -> None:
     print(f"[leaderboard] {len(selection)} runs, {len(names)} players, {total} games "
           f"to play, {len(rows)} played")
 
-    ck = work / "checkpoints"
     players = {b: b for b in B.BOTS}
-    needed = {n for a, b, _ in tasks for n in (a, b)}
-    training = store.training_tasks(VARIANT)
-    for run, d in selection.items():
-        version = run[1:]
-        steps = [s for s in d["steps"] if f"{run}_{s}" in needed]
-        if steps:
-            store.fetch_version(version, ck, steps, tasks=training,
-                                models={s: field[f"{run}_{s}"][2] for s in steps})
-        for s in d["steps"]:
-            players[f"{run}_{s}"] = str(ck / run / f"deepnash_async_v{version}_{s}.pt")
-
-    progress = tracking.ProgressReporter(task, total, unit="games") if total else None
-    uploaded = time.time()
-
-    def on_progress(done: int) -> None:
-        nonlocal uploaded
-        progress.update(done)
-        if time.time() - uploaded > UPLOAD_EVERY:
-            task.upload_artifact(B.GAMES, artifact_object=str(out), wait_on_upload=True)
-            uploaded = time.time()
-
+    players |= download(tasks, selection, field, work / "checkpoints")
+    on_progress = uploader(task, total, B.GAMES, out)
     B.play(tasks, players, rows, out, int(p["workers"]), settings["threshold"], on_progress)
     if rows:
         task.upload_artifact(B.GAMES, artifact_object=str(out), wait_on_upload=True)
@@ -128,7 +140,18 @@ def execute(task) -> None:
         logger.report_table("leaderboard", board, iteration=0, table_plot=table)
     logger.report_single_value("games_in_file", len(rows))
     logger.report_single_value("errors", summary["errors"])
+    source, queue = Q.current_source(), p.get("queue")  # read now: finish closes the task
     tracking.finish(task, None)
+    if queue:
+        # after finish: it reads which checkpoints entered from this task's games
+        import clearml_misty
+
+        try:
+            tid = clearml_misty.enqueue(queue, source, parent=task.id)
+        except Exception as e:  # the next leaderboard task queues it again
+            print(f"[leaderboard] could not queue misty: {type(e).__name__}: {e}")
+        else:
+            print(f"[leaderboard] misty task {tid} -> queue {queue}")
 
 
 def main() -> None:

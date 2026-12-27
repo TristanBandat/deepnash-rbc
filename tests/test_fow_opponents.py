@@ -90,3 +90,16 @@ def test_misty_plays_a_whole_game(misty_white):
     game = play_fow_game(*((misty, other) if misty_white else (other, misty)),
                          max_turns=100)
     assert game.winner == misty_white
+
+
+@needs_engine
+def test_misty_follows_an_opening():
+    pytest.importorskip("fow_chess")
+    pytest.importorskip("fow_rust")
+    from deepnash_rbc.fow.misty import MistyPlayer
+    from deepnash_rbc.fow.play import random_opening
+
+    random.seed(1)
+    game = play_fow_game(MistyPlayer(seconds_per_move=0.1), RandomPlayer(), max_turns=100,
+                         opening=random_opening(2))
+    assert game.winner is chess.WHITE

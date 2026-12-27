@@ -28,7 +28,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 from . import tracking
 
@@ -52,12 +52,13 @@ def docker_image() -> str:
     return os.environ.get(ENV_DOCKER) or DOCKER_IMAGE
 
 
-def docker_arguments() -> list[str]:
+def docker_arguments(groups: Sequence[str] = ()) -> list[str]:
     """The agent settings of tools/clearml_agents.sh, as environment variables
     the agent inside the container reads (``CLEARML_AGENT__<path>``): install
-    from ``uv.lock`` with the clearml extra."""
+    from ``uv.lock`` with the clearml extra and these dependency ``groups``."""
     # no spaces: the agent splits its docker arguments at whitespace
-    extra = json.dumps(_EXTRA, separators=(",", ":"))
+    extra = json.dumps(_EXTRA + [a for g in groups for a in ("--group", g)],
+                       separators=(",", ":"))
     env = {
         "CLEARML_AGENT_FORCE_UV": "1",
         "CLEARML_AGENT__AGENT__PACKAGE_MANAGER__UV_SYNC_EXTRA_ARGS": extra,
@@ -99,18 +100,34 @@ def https_url(repo: str) -> str:
     return f"https://{m.group(1)}/{m.group(2)}" if m else repo
 
 
+def _diff(base: str) -> str:
+    """The code changes since ``base``. A new file counts only once git knows it."""
+    new = _git("ls-files", "--others", "--exclude-standard", "--", *_CODE)
+    if new:
+        raise SystemExit(f"untracked files would be missing on the agent: {new.split()}"
+                         f"; git add them first")
+    # not _git: it strips, and a patch may end with an empty context line
+    return subprocess.run(["git", "diff", base, "--", *_CODE], cwd=ROOT, check=True,
+                          text=True, capture_output=True).stdout
+
+
 def git_source(allow_dirty: bool = False) -> dict:
-    """Repository URL, branch, commit (and uncommitted diff with
-    ``allow_dirty``) of this checkout, for a task the agent can reproduce."""
+    """Repository URL, branch and commit of this checkout, for a task the agent
+    can reproduce. With ``allow_dirty``, everything the remote does not have, commits
+    and uncommitted changes, goes along as a diff on top of the newest commit it has."""
     commit = _git("rev-parse", "HEAD")
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     remote = _git("config", f"branch.{branch}.remote") if branch != "HEAD" else ""
     repo = https_url(_git("remote", "get-url", remote or "origin"))
     if not _git("branch", "-r", "--contains", commit):
+        if allow_dirty:
+            commit = _git("merge-base", "HEAD", f"{remote or 'origin'}/{branch}")
+            return {"repository": repo, "branch": branch, "commit": commit,
+                    "diff": _diff(commit)}
         raise SystemExit(
             f"commit {commit[:8]} is not on any remote branch, so the agent cannot "
             f"clone it: push it first (git push {remote or 'origin'} {branch})")
-    diff = _git("diff", "HEAD", "--", *_CODE)
+    diff = _diff("HEAD")
     if diff and not allow_dirty:
         raise SystemExit(
             "uncommitted changes in " + ", ".join(_CODE) + ": commit and push "
@@ -131,10 +148,12 @@ def current_source() -> dict:
 def create_and_enqueue(project: str, name: str, script: str, params: dict,
                        queue: Optional[str], source: dict, task_type: str,
                        tags: list[str], parent: Optional[str] = None,
-                       config: Optional[str] = None) -> str:
+                       config: Optional[str] = None,
+                       groups: Sequence[str] = ()) -> str:
     """A draft task that runs ``script`` (repo-relative) at ``source`` with
     ``params`` (``{section: {key: value}}``); enqueued unless ``queue`` is
-    None. ``config`` is stored as the task's ``config.json``. Returns its id."""
+    None. ``config`` is stored as the task's ``config.json``, ``groups`` are dependency
+    groups of pyproject.toml it needs. Returns its id."""
     clearml = tracking._clearml()
     task = clearml.Task.create(
         project_name=project, task_name=name, task_type=task_type,
@@ -144,7 +163,7 @@ def create_and_enqueue(project: str, name: str, script: str, params: dict,
     if source.get("diff"):
         task.set_script(diff=source["diff"])
     task.set_base_docker(docker_image=docker_image(),
-                         docker_arguments=docker_arguments(),
+                         docker_arguments=docker_arguments(groups),
                          docker_setup_bash_script=docker_setup_script())
     task.set_parameters_as_dict(params)
     task.set_tags(sorted(set(tags)))

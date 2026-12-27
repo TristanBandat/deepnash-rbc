@@ -184,6 +184,16 @@ def latest_leaderboard_file(variant: str, filename: str) -> Optional[Path]:
                             ["completed", "stopped", "failed"])
 
 
+def misty_project(variant: str) -> str:
+    return f"{tracking.base_project()}/{variant}/misty"
+
+
+def latest_misty_games(variant: str, filename: str) -> Optional[Path]:
+    """The same for the games against misty (scripts/clearml_misty.py)."""
+    return _latest_artifact(misty_project(variant), filename,
+                            ["completed", "stopped", "failed"])
+
+
 def _latest_artifact(project: str, filename: str, status: list[str]) -> Optional[Path]:
     # A project that does not exist yet has no tasks. Any error is raised: taken
     # for "no results yet", it would start the shared file from nothing again.
