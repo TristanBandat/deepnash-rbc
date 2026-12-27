@@ -167,7 +167,14 @@ class RNaDLearner:
         for sub in parts:
             scaled = self._accumulate(sub, sum(sub.lengths) / n_total)
             totals = scaled if totals is None else totals + scaled
-        return self._apply_update(totals, len(parts))
+        out = self._apply_update(totals, len(parts))
+        if self.piece_head:
+            # share of the variance in this batch that the piece head explains: 0 is no
+            # better than always predicting the batch's average, 1 is perfect
+            spread = np.concatenate([t.lost for t in col.trajectories]).var(axis=0).sum()
+            if spread > 0:
+                out["piece_explained"] = 1.0 - out["piece_loss"] / float(spread)
+        return out
 
     def _accumulate(self, col: CollatedBatch, scale: float) -> torch.Tensor:
         """Forward + backward one (micro-)batch, adding into ``.grad``.

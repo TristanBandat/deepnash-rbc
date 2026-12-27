@@ -281,8 +281,12 @@ def test_piece_head_learns(arch, extra, budget):
     trajs = trajectories(cfg)
     assert all(t.lost.shape == (len(t), 12) for t in trajs)
     learner = RNaDLearner(cfg, net, CPU)
-    losses = [learner.update(trajs)["piece_loss"] for _ in range(30)]
-    assert losses[-1] < losses[0]
+    stats = [learner.update(trajs) for _ in range(30)]
+    assert stats[-1]["piece_loss"] < stats[0]["piece_loss"]
+    lost = np.concatenate([t.lost for t in trajs]).astype(float)
+    average_error = ((lost - lost.mean(axis=0)) ** 2).sum(axis=1).mean()
+    for s in stats:  # the same whether or not the batch was split
+        assert s["piece_explained"] == pytest.approx(1 - s["piece_loss"] / average_error)
 
 
 def test_piece_head_is_off_by_default():
@@ -291,7 +295,7 @@ def test_piece_head_is_off_by_default():
     net = make_net(cfg.encoding, cfg.network)
     assert all(t.lost is None for t in trajs)
     assert not any("piece" in k for k in net.state_dict())
-    assert "piece_loss" not in RNaDLearner(cfg, net, CPU).update(trajs)
+    assert not any("piece" in k for k in RNaDLearner(cfg, net, CPU).update(trajs))
 
 
 def test_piece_head_needs_fog_of_war():
