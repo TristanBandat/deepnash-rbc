@@ -77,6 +77,10 @@ class NetworkConfig:
     square_dim: int = 64  # width of a square token and of the mixer in "square"
     square_global: bool = True  # add the projected mean frame token to every square token
     square_readout_blocks: int = 1  # residual blocks over the square context map
+    # Fog of War only: a training-only head that predicts how many pieces of each type
+    # both sides lose over the next rnad.piece_moves moves. The targets are counts from
+    # the self-play games themselves, no piece values. Acting never uses it.
+    piece_head: bool = False
 
 
 @dataclass
@@ -94,6 +98,9 @@ class RNaDConfig:
     # the huge old default effectively disabled it. ~2-3 matches NeuRD/OpenSpiel.
     neurd_clip: float = 2.5
     value_coef: float = 1.0
+    # --- piece loss prediction (only with network.piece_head) ---
+    piece_coef: float = 0.5  # weight of its squared error, summed over the piece types
+    piece_moves: int = 4  # how many of the player's own moves it looks ahead
     # All-actions NeuRD (DeepNash) vs single-sample actor-critic NeuRD. When True,
     # the policy update distributes over EVERY legal action with a pi-weighted
     # baseline (lower variance, the faithful form); when False, only the taken
@@ -301,6 +308,11 @@ def apply_variant(cfg: Config) -> Config:
                          f"(expected one of: {', '.join(VARIANTS)})")
     cfg.encoding.frame_channels = VARIANTS[variant]
     check_network(cfg.network)
+    if cfg.network.piece_head:
+        if variant != "fow":
+            raise ValueError("network.piece_head is only built for encoding.variant 'fow'")
+        if cfg.rnad.piece_moves < 1:
+            raise ValueError("rnad.piece_moves must be at least 1")
     if variant == "fow":
         if not 0.0 <= cfg.train.fow_opening_share <= 1.0:
             raise ValueError("train.fow_opening_share must be between 0 and 1")

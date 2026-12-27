@@ -27,6 +27,7 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `square_dim` | 64 | Width of each square's memory (`token` `square`) |
 | `square_global` | true | Also give each square the averaged map (`token` `square`) |
 | `square_readout_blocks` | 1 | Residual blocks over the squares' memories before they reach the board (`token` `square`) |
+| `piece_head` | false | Fog of War: also predict which pieces both sides lose soon. Only used in training. The targets are piece counts from the self-play games, without piece values |
 | `xlstm_slstm_at` | `[1]` | Which xLSTM blocks are sLSTM; the rest are mLSTM |
 | `xlstm_slstm_backend` | `vanilla` | What runs sLSTM blocks on a GPU: `vanilla` (PyTorch, slow) or `cuda` (own kernels, much faster). Checkpoints work with both |
 | `xlstm_step` | `prefix` | How an xLSTM plays: `prefix` (replays the game) or `recurrent` (keeps its state) |
@@ -39,6 +40,8 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `iteration_steps` | 1000 | Steps until that policy is replaced |
 | `neurd_clip` | 2.5 | Limit for the network's outputs (β) |
 | `full_action_neurd` | true | Update all actions, not only the chosen one |
+| `piece_coef` | 0.5 | Weight of that prediction in the loss (`piece_head`) |
+| `piece_moves` | 4 | How many of the player's own moves it looks ahead (`piece_head`) |
 | `rho_clip`, `c_clip` | 1, 1 | Limits for v-trace |
 | `lr` | 5e-5 | Learning rate |
 | `lr_schedule` | `constant` | `constant`, `linear`, `cosine` or `wsd` (hold, then decay) |

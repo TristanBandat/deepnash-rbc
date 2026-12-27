@@ -7,6 +7,7 @@ import random
 from dataclasses import asdict
 from pathlib import Path
 
+import chess
 import numpy as np
 import pytest
 import torch
@@ -21,9 +22,9 @@ from deepnash_rbc.fow.player import FowPlayer
 from deepnash_rbc.fow.rules import FowGame
 from deepnash_rbc.network import make_net
 from deepnash_rbc.play_session import load_net
-from deepnash_rbc.replay import MOVE
+from deepnash_rbc.replay import MOVE, Step, Trajectory
 from deepnash_rbc.rnad.trainer import RNaDLearner
-from deepnash_rbc.selfplay import collect
+from deepnash_rbc.selfplay import _note_losses, collect
 
 CPU = torch.device("cpu")
 
@@ -239,3 +240,60 @@ def test_shipped_openings_can_be_played(name):
         for move in opening:
             game.push(move)
         assert not game.is_over()
+
+
+def test_lost_pieces_are_counted_from_each_players_side():
+    game = FowGame()
+    trajs = [Trajectory(), Trajectory()]
+    moves = "e2e4 d7d5 e4d5 d8d5 b1c3 d5e5 f1e2 e5e2".split()
+    frame = np.zeros((1, 8, 8), dtype=np.uint8)
+    for i, uci in enumerate(moves):
+        if i >= 2:  # the first move of each side is a decided opening
+            trajs[i % 2].add(Step(frame, MOVE, np.array([0]), 0, 0.0, turn=i // 2))
+        game.push(chess.Move.from_uci(uci))
+    _note_losses(trajs, game, moves=1)
+    white, black = trajs
+    pawn, bishop, enemy = 0, 2, 6
+    # white: takes a pawn and loses one, then nothing, then loses the bishop
+    want = np.zeros((3, 12)); want[0, [pawn, enemy + pawn]] = 1; want[2, bishop] = 1
+    assert np.array_equal(white.lost, want)
+    # black: takes a pawn, then nothing, then takes the bishop at the end of the game
+    want = np.zeros((3, 12)); want[0, enemy + pawn] = 1; want[2, enemy + bishop] = 1
+    assert np.array_equal(black.lost, want)
+    _note_losses(trajs, game, moves=50)  # looks no further than the end
+    assert white.lost[0, [pawn, bishop, enemy + pawn]].tolist() == [1, 1, 1]
+
+
+@pytest.mark.parametrize("arch, extra", [
+    ("resnet", {}), ("lstm", {}), ("xlstm", {"token": "square", "xlstm_step": "recurrent"}),
+])
+@pytest.mark.parametrize("budget", [0, 30])
+def test_piece_head_learns(arch, extra, budget):
+    if arch == "xlstm":
+        pytest.importorskip("xlstm")
+    cfg = tiny(arch)
+    for k, v in extra.items():
+        setattr(cfg.network, k, v)
+    cfg.network.piece_head = True
+    cfg.train.fow_opening_share, cfg.train.max_batch_frames = 0.5, budget
+    net = make_net(cfg.encoding, cfg.network)
+    random.seed(0)
+    trajs = trajectories(cfg)
+    assert all(t.lost.shape == (len(t), 12) for t in trajs)
+    learner = RNaDLearner(cfg, net, CPU)
+    losses = [learner.update(trajs)["piece_loss"] for _ in range(30)]
+    assert losses[-1] < losses[0]
+
+
+def test_piece_head_is_off_by_default():
+    cfg = tiny()
+    trajs = trajectories(cfg)
+    net = make_net(cfg.encoding, cfg.network)
+    assert all(t.lost is None for t in trajs)
+    assert not any("piece" in k for k in net.state_dict())
+    assert "piece_loss" not in RNaDLearner(cfg, net, CPU).update(trajs)
+
+
+def test_piece_head_needs_fog_of_war():
+    with pytest.raises(ValueError, match="piece_head"):
+        config_from_args(["--set", "network.piece_head=true"])

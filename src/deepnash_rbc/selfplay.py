@@ -16,6 +16,8 @@ from __future__ import annotations
 import random
 from typing import List
 
+import chess
+import numpy as np
 import torch
 from reconchess import LocalGame, play_local_game
 
@@ -23,6 +25,7 @@ from .agent import RNaDPlayer
 from .config import Config
 from .fow.play import load_openings, play_fow_game, random_opening
 from .fow.player import FowPlayer
+from .fow.rules import FowGame
 from .network import DeepNashNet, make_net
 from .replay import Trajectory
 
@@ -59,7 +62,26 @@ def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajector
     except Exception as e:  # as above: skip the game's data
         print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
         return []
-    return _mark([p.trajectory for p in players], game.reason or "")
+    trajectories = _mark([p.trajectory for p in players], game.reason or "")
+    if cfg.network.piece_head:
+        _note_losses(trajectories, game, cfg.rnad.piece_moves)
+    return trajectories
+
+
+def _note_losses(trajectories: List[Trajectory], game: FowGame, moves: int) -> None:
+    """Fill in ``Trajectory.lost``: the pieces each side loses from a decision until
+    the player's ``moves``-th next turn, or the end of the game. Read from the true
+    boards after the game, so it is a training target and never an input. A promotion
+    counts as a lost pawn and a gained (-1 lost) piece."""
+    end = game.num_turns()
+    boards = [game.truth_board_before_move(i) for i in range(end)] + [game.board]
+    count = np.array([[[len(b.pieces(piece, color)) for piece in chess.PIECE_TYPES]
+                       for color in (chess.WHITE, chess.BLACK)] for b in boards])
+    for traj, color in zip(trajectories, (chess.WHITE, chess.BLACK)):
+        now = np.array(game.turns(color)[traj.context:], dtype=np.int64)
+        lost = count[now] - count[np.minimum(now + 2 * moves, end)]  # [steps, side, type]
+        order = [0, 1] if color == chess.WHITE else [1, 0]           # own side first
+        traj.lost = lost[:, order].reshape(-1, 12).astype(np.int8)
 
 
 def _mark(trajectories: List[Trajectory], end: str) -> List[Trajectory]:

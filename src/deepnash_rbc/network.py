@@ -37,6 +37,17 @@ class ResidualBlock(nn.Module):
         return torch.relu(x + y)
 
 
+def _piece_head(channels: int, net: NetworkConfig) -> nn.Module | None:
+    """Predicts the pieces both sides lose soon (NetworkConfig.piece_head): [M, 12]."""
+    if not net.piece_head:
+        return None
+    return nn.Sequential(
+        nn.Conv2d(channels, 8, 1), nn.ReLU(inplace=True), nn.Flatten(),
+        nn.Linear(8 * 64, net.value_hidden), nn.ReLU(inplace=True),
+        nn.Linear(net.value_hidden, 12),
+    )
+
+
 class DeepNashNet(nn.Module):
     is_temporal = False
 
@@ -65,8 +76,10 @@ class DeepNashNet(nn.Module):
         # move head: conv -> [B,73,8,8] -> 4672 logits, + scalar pass logit
         self.move_conv = nn.Conv2d(c, MOVE_PLANES // 64, 1)  # 73 planes
         self.pass_fc = nn.Linear(c, 1)
+        self.piece_head = _piece_head(c, net)
 
-    def forward(self, x: torch.Tensor):
+    def forward(self, x: torch.Tensor, pieces: bool = False):
+        # pieces: also return the piece head's output (training only)
         h = self.torso(self.stem(x))
         b = h.size(0)
 
@@ -79,7 +92,8 @@ class DeepNashNet(nn.Module):
         pass_logit = self.pass_fc(pooled)  # [B, 1]
         move_logits = torch.cat([move_planes, pass_logit], dim=1)  # [B, 4673]
 
-        return value, sense_logits, move_logits
+        out = value, sense_logits, move_logits
+        return (*out, self.piece_head(h)) if pieces else out
 
 
 # ---------------------------------------------------------------------------- #
@@ -596,6 +610,7 @@ class TemporalNet(nn.Module):
         self.sense_conv = nn.Conv2d(c, 1, 1)
         self.move_conv = nn.Conv2d(c, MOVE_PLANES // 64, 1)  # 73 planes
         self.pass_fc = nn.Linear(c, 1)
+        self.piece_head = _piece_head(c, net)
 
     # -- shared pieces -------------------------------------------------------
     def _encode(self, frames: torch.Tensor):
@@ -636,7 +651,8 @@ class TemporalNet(nn.Module):
         return value, sense_logits, move_logits
 
     # -- training entry (batched sequences) ----------------------------------
-    def forward(self, seq: torch.Tensor, mask: torch.Tensor):
+    def forward(self, seq: torch.Tensor, mask: torch.Tensor, pieces: bool = False):
+        # pieces: also return the piece head's output (training only)
         # seq: [T, B, F, 8, 8]; mask (valid): [T, B] bool
         t, b = seq.shape[0], seq.shape[1]
         spatial, tok = self._encode(seq.reshape(t * b, *seq.shape[2:]))
@@ -653,11 +669,12 @@ class TemporalNet(nn.Module):
             spatial = spatial.view(t, b, self.c, 8, 8)
             fused = self._apply_film(spatial, ctx).reshape(t * b, self.c, 8, 8)
         value, sense_logits, move_logits = self._heads(fused)
-        return (
+        out = (
             value.view(t, b),
             sense_logits.view(t, b, -1),
             move_logits.view(t, b, -1),
         )
+        return (*out, self.piece_head(fused).view(t, b, -1)) if pieces else out
 
     # -- acting entry (one frame + carried state) ----------------------------
     def _mix_step(self, tok: torch.Tensor, step_fn):

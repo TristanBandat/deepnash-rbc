@@ -51,6 +51,9 @@ class Trajectory:
     # player had white; only for the game statistics in the training metrics
     end: str = ""
     white: Optional[bool] = None
+    # per step, the pieces lost soon after it: [len, 12] int8, own then enemy pieces,
+    # each pawn to king. Only set when training network.piece_head (see selfplay).
+    lost: Optional[np.ndarray] = None
 
     def add(self, step: Step) -> None:
         self.steps.append(step)

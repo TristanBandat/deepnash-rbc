@@ -113,6 +113,7 @@ class RNaDLearner:
     ):
         self.cfg = cfg
         self.device = device
+        self.piece_head = cfg.network.piece_head
         self.arch = cfg.network.arch  # "resnet" -> channel-stacked; else temporal
         self.history = cfg.encoding.history  # stack depth for obs reconstruction (resnet)
         self.net = net.to(device)
@@ -174,10 +175,12 @@ class RNaDLearner:
         ``scale`` is the micro-batch's share of the full batch's steps: the losses
         below are per-step means over *this* micro-batch, so weighting by that
         share turns the sum over micro-batches back into the full batch's mean.
-        Returns the four logged scalars, likewise weighted, so summing them over
+        Returns the logged scalars, likewise weighted, so summing them over
         micro-batches gives the full batch's values (exact no-op at scale 1.0).
         """
         trajectories, lengths = col.trajectories, col.lengths
+        # with network.piece_head the current net returns a fourth output
+        extra = {"pieces": True} if self.piece_head else {}
 
         amp_ctx = (
             torch.autocast(device_type=self.device.type, dtype=torch.bfloat16)
@@ -187,7 +190,7 @@ class RNaDLearner:
         if self.arch == "resnet":
             obs, heads, actions, behavior_logp, legals = self._to_device(col)
             with amp_ctx:
-                value, sense_logits, move_logits = self._fwd(obs)    # current policy
+                value, sense_logits, move_logits, *lost = self._fwd(obs, **extra)  # current policy
                 with torch.no_grad():
                     _, sense_reg, move_reg = self._reg_fwd(obs)      # regularization
         else:
@@ -195,7 +198,7 @@ class RNaDLearner:
                 self._to_device_seq(col)
             )
             with amp_ctx:
-                value, sense_logits, move_logits = self._fwd(seq, valid)  # [T,B,*]
+                value, sense_logits, move_logits, *lost = self._fwd(seq, valid, **extra)  # [T,B,*]
                 with torch.no_grad():
                     _, sense_reg, move_reg = self._reg_fwd(seq, valid)
             # gather [T,B,*] back to flat [N,*] in trajectory-step (glob) order, so
@@ -203,6 +206,7 @@ class RNaDLearner:
             value = value[rows, cols]
             sense_logits, move_logits = sense_logits[rows, cols], move_logits[rows, cols]
             sense_reg, move_reg = sense_reg[rows, cols], move_reg[rows, cols]
+            lost = [x[rows, cols] for x in lost]
         value = value.float()
         sense_logits, move_logits = sense_logits.float(), move_logits.float()
         sense_reg, move_reg = sense_reg.float(), move_reg.float()
@@ -231,8 +235,14 @@ class RNaDLearner:
                 trajectories, lengths, value, logp, logp_reg, behavior_logp
             )
 
+        piece_loss = None
+        if self.piece_head:
+            target = torch.from_numpy(np.concatenate([t.lost for t in trajectories]))
+            error = lost[0].float() - target.to(self.device).float()
+            piece_loss = (error ** 2).sum(dim=1).mean()
+
         return self._losses_and_backward(
-            value, vs_g, adv_g, taken_logit, entropy, head_data, scale
+            value, vs_g, adv_g, taken_logit, entropy, head_data, scale, piece_loss
         )
 
     # -- micro-batching (padded-frame budget) --------------------------------
@@ -401,7 +411,8 @@ class RNaDLearner:
 
     # -- losses + backward (shared by both paths) ----------------------------
     def _losses_and_backward(
-        self, value, vs_g, adv_g, taken_logit, entropy, head_data, scale: float
+        self, value, vs_g, adv_g, taken_logit, entropy, head_data, scale: float,
+        piece_loss: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         N = value.shape[0]
         # value loss: global per-step MSE against the v-trace targets
@@ -421,14 +432,17 @@ class RNaDLearner:
             policy_loss = neurd_loss(taken_logit, adv_g, beta=beta)
 
         loss = policy_loss + self.cfg.rnad.value_coef * value_loss
+        if piece_loss is not None:
+            loss = loss + self.cfg.rnad.piece_coef * piece_loss
 
         (loss if scale == 1.0 else loss * scale).backward()
 
         # kept on-device and summed across micro-batches; read back once, after
         # the optimizer step, so a normal (unsplit) step still costs one sync
-        stats = torch.stack(
-            [loss.detach(), policy_loss.detach(), value_loss.detach(), entropy.detach()]
-        )
+        logged = [loss, policy_loss, value_loss, entropy]
+        if piece_loss is not None:
+            logged.append(piece_loss)
+        stats = torch.stack([x.detach() for x in logged])
         return stats if scale == 1.0 else stats * scale
 
     # -- optimizer step (once per learner step, after every micro-batch) ------
@@ -444,7 +458,7 @@ class RNaDLearner:
         self.steps += 1
         self.maybe_swap_reg()
 
-        l, pl, vl, ent = totals.tolist()
+        l, pl, vl, ent, *piece = totals.tolist()
         out = {
             "loss": l,
             "policy_loss": pl,
@@ -454,6 +468,8 @@ class RNaDLearner:
             "iteration": self.iteration,
             "steps": self.steps,
         }
+        if piece:
+            out["piece_loss"] = piece[0]
         if n_parts > 1:  # only logged when the frame budget actually split a batch
             out["micro_batches"] = n_parts
         return out
