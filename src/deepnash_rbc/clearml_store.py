@@ -205,7 +205,9 @@ def _latest_artifact(project: str, filename: str, status: list[str]) -> Optional
         task = clearml.Task.get_task(task_id=tid)
         art = task.artifacts.get(filename)
         if art is not None:
-            local = art.get_local_copy(raise_on_error=True)
+            # not from the cache: a running task uploads its games again and again
+            # under the same name, so an earlier copy may lack the later ones
+            local = art.get_local_copy(raise_on_error=True, force_download=True)
             print(f"[store] {filename} from task {tid}")
             return Path(local)
     return None
