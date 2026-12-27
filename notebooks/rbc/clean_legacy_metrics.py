@@ -18,7 +18,7 @@ one gapless, monotonic run in the new format:
     stay train-shaped and skill rows skill-shaped -- no column unioning).
 
 Usage:
-    uv run python notebooks/clean_legacy_metrics.py \
+    uv run python notebooks/rbc/clean_legacy_metrics.py \
         checkpoints/metrics.jsonl checkpoints/v0.3.0/metrics_v0.3.0.jsonl
 """
 

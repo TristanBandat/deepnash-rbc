@@ -50,7 +50,7 @@ batch-32 step. All other per-iteration knobs (`learner_steps_per_iter=4`,
 `games_per_iter=8`) are constant across the ladder, so batch is the only factor.
 Runs whose batch differs from 32 also carry a `B<n>` tag in their alias.
 
-Run:  uv run --group notebooks marimo edit notebooks/tournament_elo.py
+Run:  uv run --group notebooks marimo edit notebooks/rbc/tournament_elo.py
 """
 
 import marimo
@@ -93,7 +93,7 @@ def _(mo):
 @app.cell
 def _(Path, mo):
     # Resolve defaults relative to this notebook so launch directory doesn't matter.
-    _root = Path(__file__).resolve().parent.parent
+    _root = Path(__file__).resolve().parents[2]
     lb_input = mo.ui.text(
         value=str(_root / "results" / "tournament_leaderboard.txt"),
         label="leaderboard .txt",

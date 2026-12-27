@@ -13,7 +13,7 @@ run. What is measured is described in src/deepnash_rbc/analysis/leaderboard.py.
 Two files: every game in results/leaderboard_fow.jsonl, which is only appended
 to, so an interrupted run continues and a new run plays only its own pairings;
 and the ratings and habits made from it, results/leaderboard_fow_summary.json,
-which notebooks/fow_leaderboard.py shows. scripts/clearml_leaderboard.py does the
+which notebooks/fow/fow_leaderboard.py shows. scripts/clearml_leaderboard.py does the
 same as a ClearML task after each gauntlet.
 """
 

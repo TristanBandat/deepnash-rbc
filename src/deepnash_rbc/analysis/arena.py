@@ -34,7 +34,7 @@ checkpoint of run B), and free-form round robins, and it records per-decision
 policy statistics (entropy, argmax agreement, top-1 mass) so a rating difference
 can be tied back to *how much* the two modes actually diverge in behaviour.
 
-Driven by ``notebooks/policy_eval.py`` (interactive) and ``tools/policy_eval.py``
+Driven by ``notebooks/rbc/policy_eval.py`` (interactive) and ``tools/policy_eval.py``
 (headless, for long runs).
 """
 

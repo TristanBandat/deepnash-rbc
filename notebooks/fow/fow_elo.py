@@ -6,12 +6,12 @@
 
 Rates every player in ``results/tournament_fow.jsonl`` together, so all runs are on
 the same, latest ladder, anchored at random = 0. Runs of the same model with different
-seeds are grouped: one large chart compares the models, and one small chart per model
-shows its seeds. Clicking a graph opens a card with the model's seeds and config, "what
+seeds are grouped: one large chart compares the models, one chart per group (such as
+xLSTM square) compares its variants, and one small chart per model shows its seeds. Clicking a graph opens a card with the model's seeds and config, "what
 if" leaves games out of the rating, a map shows who beats whom, and any local checkpoint
 can be played against. ``tools/clearml_pull.py`` fetches newer games.
 
-Run:  uv run --group notebooks marimo edit notebooks/fow_elo.py
+Run:  uv run --group notebooks marimo edit notebooks/fow/fow_elo.py
 """
 
 import marimo
@@ -45,7 +45,7 @@ def _():
     from deepnash_rbc.fow.session import FowSession
     from deepnash_rbc.play_session import load_net
 
-    ROOT = Path(__file__).resolve().parent.parent
+    ROOT = Path(__file__).resolve().parents[2]
     return (
         Counter, EloChart, FowBoard, FowPlayer, FowSession, ROOT, SimpleNamespace, alt,
         bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
@@ -98,13 +98,13 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
                 })
         names = {v: describe(v) for v in {r["version"] for r in rows}}
         for r in rows:
-            r["model"], r["seed"], r["token"] = names[r["version"]]
+            r["model"], r["seed"], r["token"], r["group"] = names[r["version"]]
         ladder = pl.DataFrame(rows, infer_schema_length=None).sort("order", "step")
         runs = (
             ladder.sort("elo", descending=True)
             .group_by("version", maintain_order=True)
             .agg(
-                pl.col("model", "token", "seed").first(),
+                pl.col("model", "group", "token", "seed").first(),
                 pl.col("elo").first().round().cast(pl.Int64).alias("peak_elo"),
                 pl.col("step").first().alias("peak_step"),
                 pl.col("step").max().alias("last_step"),
@@ -117,7 +117,7 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
             runs.sort("order")
             .group_by("model", maintain_order=True)
             .agg(
-                pl.col("token").first(),
+                pl.col("group", "token").first(),
                 pl.len().alias("seeds"),
                 pl.col("peak_elo").mean().round().cast(pl.Int64).alias("mean_peak"),
                 pl.col("peak_elo").min().alias("lowest_peak"),
@@ -463,7 +463,10 @@ def _(ROOT, close_card, get_card, json, ladder, mo, models, pl, runs, sides):
                     else f"{net['mixer_dim']} x {net['mixer_layers']} layers"))]
             if net.get("arch") == "xlstm":
                 facts.append(("sLSTM blocks", net.get("xlstm_slstm_at", [1]) or "none"))
-            facts += [("history", config["encoding"]["history"]), ("eta", rnad["eta"]),
+            facts.append(("encoder blocks", net.get("enc_blocks", 4)))
+            share = config["train"].get("fow_opening_share")
+            facts += [("games from openings", f"{share:.0%}" if share else "none"),
+                      ("history", config["encoding"]["history"]), ("eta", rnad["eta"]),
                       ("learning rate", f"{rnad['lr']:g}"),
                       ("batch", config["train"]["batch_trajectories"])]
         # Two settings per row, to keep the card short.
@@ -702,8 +705,16 @@ def _(mo):
     ## Every model on its own
 
     Sorted by how the board is turned into tokens for the mixer: mean, flatten or square.
-    The CNNs have no mixer. One line per seed, with its ±1σ band. The large point is the
-    peak. The dashed lines are stockfish and, below it, attacker.
+    The CNNs have no mixer.
+
+    Each group starts with a **large chart of its variants**: the thick line is the mean
+    over the seeds, the thin lines are the seeds. In the names, *enc8* means 8 encoder
+    blocks instead of 4, and *+openings* means that half of the training games started from
+    balanced openings. The ladder itself only plays from the normal start, so it does not
+    show how a model does from openings; `fow_leaderboard.py` does.
+
+    The **small charts** below it show one model each. One line per seed, with its ±1σ
+    band. The large point is the peak. The dashed lines are stockfish and attacker.
 
     **Click a graph** for the model's card, which opens beside it. A click on a
     point picks that checkpoint, a click anywhere else the model's best one.
@@ -748,15 +759,58 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
 
 
 @app.cell
-def _(beside, mo, models, small_graphs):
+def _(PALETTE, baselines, clickable, ladder, mean_curves, models, pl, tip, xmax, ylim):
+    def variants_graph(group, names):
+        """All models of a group in one chart, one colour each, oldest first."""
+        seeds, means, dots, legend = [], [], [], []
+        for name, color in zip(names, PALETTE):
+            for _, run in ladder.filter(pl.col("model") == name).group_by(
+                    "version", maintain_order=True):
+                seeds.append({"model": name, "color": color, "width": 1.2, "opacity": 0.5,
+                              "points": run.select("step", "elo").rows()})
+                dots += [{"x": r["step"], "y": r["elo"], "r": 3, "model": name, "color": color,
+                          "player": r["player"], "tip": tip(r)} for r in run.iter_rows(named=True)]
+            mean = mean_curves.filter(pl.col("model") == name)
+            means.append({"model": name, "color": color, "width": 3, "opacity": 1,
+                          "points": mean.select("step", "elo").rows()})
+            row = models.filter(pl.col("model") == name).row(0, named=True)
+            legend.append({"color": color, "model": name, "text": (
+                f"{name}  ({row['seeds']} seed{'s' if row['seeds'] > 1 else ''}, "
+                f"mean peak {row['mean_peak']})")})
+        return clickable({
+            "title": f"{group}: variants", "width": 920, "height": 440, "xmax": xmax * 1.02,
+            "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 10000)),
+            "yticks": list(range(int(-(-ylim[0] // 200) * 200), int(ylim[1]) + 1, 200)),
+            "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (random = 0)",
+            "highlight": True,
+            "refs": [{"y": elo, "label": f"{b} {elo:.0f}"} for b, elo in baselines.items()],
+            "lines": seeds + [m for m in means if m["points"]], "dots": dots, "legend": legend,
+        }, group)
+
+    # Only groups with something to compare; the palette has 8 colours.
+    variant_graphs = {
+        g: variants_graph(g, names)
+        for (g,), part in models.sort("order").group_by("group", maintain_order=True)
+        if 2 <= len(names := part["model"].to_list()) <= len(PALETTE)
+    }
+    return (variant_graphs,)
+
+
+@app.cell
+def _(beside, mo, models, small_graphs, variant_graphs):
     def section(title, token, columns=3):
-        """A heading and one graph per model with this token."""
-        names = models.filter(models["token"] == token).sort("order")["model"].to_list()
-        rows = [names[i:i + columns] for i in range(0, len(names), columns)]
-        return mo.vstack([
-            mo.md(f"### {title}" + ("" if names else "\n\nNo rated runs yet.")),
-            *(beside([small_graphs[n] for n in row], row) for row in rows),
-        ])
+        """Per group with this token: its variants in one graph, then one per model."""
+        here = models.filter(models["token"] == token).sort("order")
+        parts = [mo.md(f"### {title}" + ("" if here.height else "\n\nNo rated runs yet."))]
+        for (group,), part in here.group_by("group", maintain_order=True):
+            names = part["model"].to_list()
+            parts.append(mo.md(f"#### {group}"))
+            if group in variant_graphs:
+                parts.append(beside([variant_graphs[group]], [group]))
+            for i in range(0, len(names), columns):
+                row = names[i:i + columns]
+                parts.append(beside([small_graphs[n] for n in row], row))
+        return mo.vstack(parts)
 
     return (section,)
 

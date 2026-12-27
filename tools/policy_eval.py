@@ -1,6 +1,6 @@
 """Headless driver for the evaluation-policy arena (argmax vs sampling).
 
-Same engine and same on-disk format as ``notebooks/policy_eval.py`` -- use this
+Same engine and same on-disk format as ``notebooks/rbc/policy_eval.py`` -- use this
 for the long runs and open the notebook on the same ``--out`` file to explore
 the result. Both resume: re-running a command only plays the games still missing
 for each pair.

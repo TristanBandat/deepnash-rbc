@@ -13,7 +13,7 @@ only, and needs the `ui` extra (`uv sync --all-extras`).
 ## Fog of War, in a notebook
 
 ```sh
-uv run --group notebooks marimo edit notebooks/fow_elo.py
+uv run --group notebooks marimo edit notebooks/fow/fow_elo.py
 ```
 
 Pick a checkpoint and a colour under *Play against a model*. When the game is over,

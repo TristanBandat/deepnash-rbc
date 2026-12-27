@@ -56,7 +56,7 @@ stricter comparison for Fog of War:
 ```sh
 uv run python tools/leaderboard.py --dry-run
 uv run python tools/leaderboard.py --workers 16
-uv run --group notebooks marimo edit notebooks/fow_leaderboard.py
+uv run --group notebooks marimo edit notebooks/fow/fow_leaderboard.py
 ```
 
 The notebook starts with a short summary in words and then answers one question per chart, in

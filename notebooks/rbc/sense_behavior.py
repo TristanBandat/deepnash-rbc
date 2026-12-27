@@ -30,8 +30,8 @@ Everything is dynamic: pick a checkpoint, colors, opponent, how many senses, how
 many rollouts, then render the per-ordinal heatmaps (thesis colormap + own-side-
 down orientation) plus a handful of companion plots.
 
-Run:  uv run --group notebooks marimo edit notebooks/sense_behavior.py
-      uv run --group notebooks marimo run  notebooks/sense_behavior.py   # app mode
+Run:  uv run --group notebooks marimo edit notebooks/rbc/sense_behavior.py
+      uv run --group notebooks marimo run  notebooks/rbc/sense_behavior.py   # app mode
 """
 
 import marimo
@@ -102,7 +102,7 @@ def _(mo):
 def _(Path, re):
     # Discover every checkpoint under checkpoints/ and label it v<version>_<step>.
     def discover_checkpoints() -> dict[str, str]:
-        root = Path(__file__).resolve().parent.parent / "checkpoints"
+        root = Path(__file__).resolve().parents[2] / "checkpoints"
         pat = re.compile(r"deepnash_async_v(\d+\.\d+\.\d+)_(\d+)\.pt$")
         found: list[tuple[tuple[int, int, int, int], str, str]] = []
         for p in root.glob("v*/deepnash_async_v*_*.pt"):

@@ -14,7 +14,7 @@ a new one), then reconstructs the *canonical* training curve by applying the sam
 rule the trainer now applies on resume: when a run resumes from checkpoint step
 X, everything after X from earlier segments is stale and dropped.
 
-Run:  uv run --group notebooks marimo edit notebooks/metrics_explore.py
+Run:  uv run --group notebooks marimo edit notebooks/rbc/metrics_explore.py
 """
 
 import marimo
@@ -51,7 +51,7 @@ def _(mo):
 def _(Path, mo):
     # Default to the repo's legacy flat file, resolved relative to this notebook so
     # it works regardless of the directory marimo is launched from.
-    _default = Path(__file__).resolve().parent.parent / "checkpoints" / "metrics.jsonl"
+    _default = Path(__file__).resolve().parents[2] / "checkpoints" / "metrics.jsonl"
     path_input = mo.ui.text(
         value=str(_default), label="metrics JSONL path", full_width=True
     )

@@ -44,8 +44,8 @@ actually diverge in behaviour: if sampling agrees with argmax 95% of the time on
 the move head, no Elo gap there can be large, and a gap that appears only on the
 near-uniform sense head is a different finding entirely.
 
-Run:  uv run --group notebooks marimo edit notebooks/policy_eval.py
-      uv run --group notebooks marimo run  notebooks/policy_eval.py   # app mode
+Run:  uv run --group notebooks marimo edit notebooks/rbc/policy_eval.py
+      uv run --group notebooks marimo run  notebooks/rbc/policy_eval.py   # app mode
 
 For long runs prefer the headless driver and reopen this notebook on its output
 file to analyse — both share the same on-disk format and resume logic:
@@ -98,7 +98,7 @@ def _(mo):
 @app.cell
 def _(Path, mo):
     # Resolve defaults relative to this notebook so the launch directory doesn't matter.
-    _root = Path(__file__).resolve().parent.parent
+    _root = Path(__file__).resolve().parents[2]
 
     lb_input = mo.ui.text(
         value=str(_root / "results" / "tournament_leaderboard.txt"),

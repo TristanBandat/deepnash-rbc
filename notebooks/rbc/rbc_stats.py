@@ -18,7 +18,7 @@ every later run loads that cache in well under a second (polars).
 For a focused view of deepnash-rbc's *own* ladder games, use
 ``rbc_games_explore.py`` instead.
 
-Run:  uv run --group notebooks marimo edit notebooks/rbc_stats.py
+Run:  uv run --group notebooks marimo edit notebooks/rbc/rbc_stats.py
 """
 
 import marimo

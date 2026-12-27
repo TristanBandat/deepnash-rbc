@@ -9,7 +9,7 @@ beats the simple bots, whether that holds away from the normal start, and what t
 models do with free pieces and kings. Scores are points out of 100 games; the Elo with
 its error bars is at the end. ``tools/clearml_pull.py`` fetches the newest files.
 
-Run:  uv run --group notebooks marimo edit notebooks/fow_leaderboard.py
+Run:  uv run --group notebooks marimo edit notebooks/fow/fow_leaderboard.py
 """
 
 import marimo
@@ -28,7 +28,7 @@ def _():
     import polars as pl
     from fow_models import describe
 
-    ROOT = Path(__file__).resolve().parent.parent
+    ROOT = Path(__file__).resolve().parents[2]
     BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
     GREY, INK = "#d3d2cc", "#52514e"
     BOTS = ["random", "attacker", "stockfish"]
@@ -65,7 +65,7 @@ def _(mo):
 
 @app.cell
 def _(ROOT, mo):
-    # another folder: marimo edit notebooks/fow_leaderboard.py -- --results DIR
+    # another folder: marimo edit notebooks/fow/fow_leaderboard.py -- --results DIR
     folder_input = mo.ui.text(value=str(mo.cli_args().get("results") or ROOT / "results"),
                               label="folder of the leaderboard files", full_width=True)
     folder_input
@@ -106,7 +106,7 @@ def _(FAMILY, Path, describe, folder_input, json, mo, pl, summary):
     info = {}
     for _run in sorted(set(_entered.values())):
         if _run in summary["selection"]:
-            _name, _seed, _token = describe(_run)
+            _name, _seed, _token, _ = describe(_run)
             info[_run] = {"model": _name, "seed": _seed, "family": FAMILY[_token], "bot": False}
         else:
             info[_run] = {"model": _run, "seed": None, "family": "bot", "bot": True}
@@ -272,7 +272,9 @@ def _(CNN, mo, model_score, pl):
     mo.stop(not model_score.filter(pl.col("family") == CNN).height)
     mo.md("""
     *CNN: H is how many past boards it sees, η how strongly training is held back.
-    LSTM / xLSTM: token type and size (width x layers). The types differ in more than the
+    LSTM / xLSTM: token type and size (width x layers). enc8 and enc16: 8 or 16 encoder
+    blocks instead of 4. +openings: half of the training games started from balanced
+    openings. The types differ in more than the
     network: the CNNs see 8 to 32 past boards and trained for 80k steps, the others see
     one board and mostly trained for 120k. So this shows which **recipe** wins, not why.*
     """)
@@ -553,7 +555,7 @@ def _(describe, pl, summary):
               "worst_score": (h["worst"] or {}).get("score"),
               "worst_games": (h["worst"] or {}).get("games")} for h in d["habits"]],
             infer_schema_length=None).drop("run", "step", "games")
-        names = {r["run"]: describe(r["run"]) if r["step"] is not None else (r["run"], None, "bot")
+        names = {r["run"]: describe(r["run"]) if r["step"] is not None else (r["run"], None, "bot", "bot")
                  for r in d["players"]}
         last = {run: s["last"] for run, s in summary["selection"].items()}
         return (
