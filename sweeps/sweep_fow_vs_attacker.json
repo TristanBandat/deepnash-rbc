@@ -1,0 +1,18 @@
+{
+  "_comment": "A diagnosis, not a self-play model and never a candidate: v0.66.0 trained on from its last checkpoint for 40000 steps with attacker as the opponent in every game. If it soon beats attacker, the network and the learning rule can learn to punish and guard loose pieces, and self-play does not show them enough of it. If not, the problem is in the learner or the network. Half of the games start with up to 8 random moves per side, so that one memorised early king capture is not enough; the rest is as in v0.66.0. Judge by the score against attacker from the held-out openings (v0.66.0: 19 of 100, from the normal start 46) and by free captures, not by train/win alone. No rating games.",
+  "defaults": {},
+  "runs": [
+    {
+      "name": "fow-resnet-h8-vs-attacker",
+      "from": "v0.66.0@80000",
+      "bump": "patch",
+      "overrides": {
+        "train.fow_opponent": "attacker",
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.fow_opening_share": 0.5,
+        "train.fow_opening_moves": 8
+      }
+    }
+  ]
+}
