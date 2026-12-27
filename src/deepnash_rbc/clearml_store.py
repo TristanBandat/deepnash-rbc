@@ -19,6 +19,7 @@ reads them unchanged. Its root is ``DEEPNASH_RUN_DIR`` (default
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -167,34 +168,44 @@ def ladder_project(variant: str) -> str:
     return f"{tracking.base_project()}/{variant}/ladder"
 
 
-def latest_ladder_results(variant: str, filename: str) -> Optional[Path]:
+def latest_ladder_results(variant: str, filename: str,
+                          have: Optional[Path] = None) -> Optional[Path]:
     """Download the results JSONL of the newest completed ladder task of
-    ``variant`` that has one; None when there is none yet."""
-    return _latest_artifact(ladder_project(variant), filename, ["completed"])
+    ``variant`` that has one; None when there is none yet. If the file ``have`` is
+    the same already, nothing is downloaded and ``have`` is returned."""
+    return _latest_artifact(ladder_project(variant), filename, ["completed"], have)
 
 
 def leaderboard_project(variant: str) -> str:
     return f"{tracking.base_project()}/{variant}/leaderboard"
 
 
-def latest_leaderboard_file(variant: str, filename: str) -> Optional[Path]:
+def latest_leaderboard_file(variant: str, filename: str,
+                            have: Optional[Path] = None) -> Optional[Path]:
     """The same for the second leaderboard (scripts/clearml_leaderboard.py). Its
     games are uploaded while it plays, so a stopped task counts too."""
     return _latest_artifact(leaderboard_project(variant), filename,
-                            ["completed", "stopped", "failed"])
+                            ["completed", "stopped", "failed"], have)
 
 
 def misty_project(variant: str) -> str:
     return f"{tracking.base_project()}/{variant}/misty"
 
 
-def latest_misty_games(variant: str, filename: str) -> Optional[Path]:
+def latest_misty_games(variant: str, filename: str,
+                       have: Optional[Path] = None) -> Optional[Path]:
     """The same for the games against misty (scripts/clearml_misty.py)."""
     return _latest_artifact(misty_project(variant), filename,
-                            ["completed", "stopped", "failed"])
+                            ["completed", "stopped", "failed"], have)
 
 
-def _latest_artifact(project: str, filename: str, status: list[str]) -> Optional[Path]:
+def _sha256(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _latest_artifact(project: str, filename: str, status: list[str],
+                     have: Optional[Path] = None) -> Optional[Path]:
     # A project that does not exist yet has no tasks. Any error is raised: taken
     # for "no results yet", it would start the shared file from nothing again.
     clearml = _clearml()
@@ -205,6 +216,8 @@ def _latest_artifact(project: str, filename: str, status: list[str]) -> Optional
         task = clearml.Task.get_task(task_id=tid)
         art = task.artifacts.get(filename)
         if art is not None:
+            if have is not None and have.exists() and art.hash == _sha256(have):
+                return have
             # not from the cache: a running task uploads its games again and again
             # under the same name, so an earlier copy may lack the later ones
             local = art.get_local_copy(raise_on_error=True, force_download=True)

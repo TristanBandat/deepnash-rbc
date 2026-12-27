@@ -78,6 +78,29 @@ def test_leaderboard_summary_follows_its_games(tmp_path, monkeypatch, local, ok,
         folder.mkdir()
         (folder / P.LEADERBOARD).write_text(games)
         (folder / P.SUMMARY).write_text(text)
-    monkeypatch.setattr(P.store, "latest_leaderboard_file", lambda _, name: server / name)
+    monkeypatch.setattr(P.store, "latest_leaderboard_file", lambda _, name, have: server / name)
     assert P.pull_leaderboard(results, dry_run=False) is ok
     assert (results / P.SUMMARY).read_text() == summary
+
+
+def test_unchanged_files_are_not_downloaded(tmp_path, monkeypatch):
+    server, results = tmp_path / "server.jsonl", tmp_path / P.LEADERBOARD
+    downloads = []
+
+    def download(**_):
+        downloads.append(1)
+        return str(server)
+
+    def pull(games):
+        server.write_text(games)
+        art = SimpleNamespace(hash=P.store._sha256(server), get_local_copy=download)
+        monkeypatch.setattr(P.store, "_clearml", lambda: SimpleNamespace(Task=SimpleNamespace(
+            query_tasks=lambda **_: ["t"],
+            get_task=lambda task_id: SimpleNamespace(artifacts={P.LEADERBOARD: art}))))
+        assert P.pull_leaderboard(tmp_path, dry_run=False)
+        assert results.read_text() == games
+        return len(downloads)
+
+    assert pull("a\n") == 1       # not here yet
+    assert pull("a\n") == 1       # the same file
+    assert pull("a\nb\n") == 2    # a game more

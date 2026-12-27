@@ -7,8 +7,8 @@ checkpoints that are missing here, and it updates the variant's ladder games
 (``results/tournament[_fow].jsonl``) from the newest finished ladder task. For Fog of
 War it also fetches the second leaderboard (tools/leaderboard.py): its games, by the
 same rule, the summary made from them, and the games against misty.
-Nothing is deleted, on either side, and existing checkpoints are not downloaded
-again, so it is safe to rerun.
+Nothing is deleted, on either side, and neither existing checkpoints nor unchanged
+result files are downloaded again, so it is safe to rerun.
 
     uv run --extra clearml python tools/clearml_pull.py --dry-run      # what is missing here
     uv run --extra clearml python tools/clearml_pull.py                # every completed run
@@ -77,6 +77,9 @@ def _games(path: Path) -> Counter:
 
 def update_ladder(remote: Path, local: Path, dry_run: bool) -> bool:
     """Replace ``local`` by ``remote`` unless that would lose games."""
+    if remote == local:  # the store found the same file here
+        print(f"{local.name}: up to date")
+        return True
     theirs = _games(remote)
     ours = _games(local) if local.exists() else Counter()
     only_here = (ours - theirs).total()
@@ -99,21 +102,21 @@ def update_ladder(remote: Path, local: Path, dry_run: bool) -> bool:
 
 def pull_leaderboard(results: Path, dry_run: bool) -> bool:
     """The second leaderboard. Its summary is taken only together with its games."""
-    games = store.latest_leaderboard_file("fow", LEADERBOARD)
+    games = store.latest_leaderboard_file("fow", LEADERBOARD, results / LEADERBOARD)
     if games is None:
         print(f"{LEADERBOARD}: no leaderboard task on the server")
         return True
     if not update_ladder(games, results / LEADERBOARD, dry_run):
         return False
-    summary = store.latest_leaderboard_file("fow", SUMMARY)
-    if summary is not None and not dry_run:
+    summary = store.latest_leaderboard_file("fow", SUMMARY, results / SUMMARY)
+    if summary not in (None, results / SUMMARY) and not dry_run:
         shutil.copyfile(summary, results / SUMMARY)
     return True
 
 
 def pull_misty(results: Path, dry_run: bool) -> bool:
     """The games of the same checkpoints against misty."""
-    games = store.latest_misty_games("fow", MISTY)
+    games = store.latest_misty_games("fow", MISTY, results / MISTY)
     if games is None:
         print(f"{MISTY}: no misty task with games on the server")
         return True
@@ -155,7 +158,7 @@ def main() -> int:
     ok = True
     if not args.no_ladder:
         name = LADDER[args.variant]
-        remote = store.latest_ladder_results(args.variant, name)
+        remote = store.latest_ladder_results(args.variant, name, ROOT / "results" / name)
         if remote is None:
             print(f"{name}: no finished ladder task on the server")
         else:
