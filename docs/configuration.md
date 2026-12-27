@@ -67,6 +67,7 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `fow_opening_share` | 0 | Fog of War: share of self-play games that begin with random moves. These moves are not trained on |
 | `fow_opening_moves` | 8 | Most random moves per player in such a game; the number is drawn from 1 to this |
 | `fow_opening_file` | none | Take the openings of these games from a file instead, such as `openings/fow_balanced.txt` |
+| `fow_opponent` | none | Fog of War, only for a diagnosis: play every game against this fixed opponent (`random`, `attacker`, `stockfish` or `misty`) instead of self-play |
 | `idle_schedule` | true | Pause during working hours |
 | `train_start_hour`, `train_stop_hour` | 19, 6 | On working days, train between these hours |
 | `train_days` | 0–4 | The working days; Monday is 0 |

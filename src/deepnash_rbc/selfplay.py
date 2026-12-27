@@ -14,7 +14,7 @@ inference for the small ResNet is cheap relative to the reconchess game logic.
 from __future__ import annotations
 
 import random
-from typing import List
+from typing import List, Sequence
 
 import chess
 import numpy as np
@@ -23,6 +23,7 @@ from reconchess import LocalGame, play_local_game
 
 from .agent import RNaDPlayer
 from .config import Config
+from .fow.opponents import make_fow_opponent
 from .fow.play import load_openings, play_fow_game, random_opening
 from .fow.player import FowPlayer
 from .fow.rules import FowGame
@@ -51,6 +52,10 @@ def play_one_game(net: DeepNashNet, device: torch.device, cfg: Config) -> List[T
 def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajectory]:
     players = [FowPlayer(net, device, history=cfg.encoding.history,
                          sample=cfg.train.selfplay_sample) for _ in range(2)]
+    learners = [0, 1]  # which of white and black are trained on
+    if cfg.train.fow_opponent:
+        learners = [random.randrange(2)]
+        players[1 - learners[0]] = make_fow_opponent(cfg.train.fow_opponent)
     opening = []
     if random.random() < cfg.train.fow_opening_share:
         if cfg.train.fow_opening_file:
@@ -62,7 +67,8 @@ def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajector
     except Exception as e:  # as above: skip the game's data
         print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
         return []
-    trajectories = _mark([p.trajectory for p in players], game.reason or "")
+    trajectories = _mark([players[i].trajectory for i in learners], game.reason or "",
+                         [i == 0 for i in learners])
     if cfg.network.piece_head:
         _note_losses(trajectories, game, cfg.rnad.piece_moves)
     return trajectories
@@ -84,9 +90,10 @@ def _note_losses(trajectories: List[Trajectory], game: FowGame, moves: int) -> N
         traj.lost = lost[:, order].reshape(-1, 12).astype(np.int8)
 
 
-def _mark(trajectories: List[Trajectory], end: str) -> List[Trajectory]:
+def _mark(trajectories: List[Trajectory], end: str,
+          whites: Sequence[bool] = (True, False)) -> List[Trajectory]:
     """Note how the game ended and who had white, for the game statistics."""
-    for traj, white in zip(trajectories, (True, False)):
+    for traj, white in zip(trajectories, whites):
         traj.end, traj.white = end, white
     return trajectories
 

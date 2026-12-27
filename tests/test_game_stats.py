@@ -42,6 +42,14 @@ def test_window_keeps_only_the_latest_games():
     assert s["black_win"] == 1.0
 
 
+def test_score_against_a_fixed_opponent():
+    stats = GameStats(fixed_opponent=True)
+    for z, white in ((1.0, True), (1.0, False), (0.0, True), (-1.0, False)):
+        stats.add(_traj(5, "king_capture", z, white))
+    assert stats.summary()["win"] == 2.5 / 4
+    assert "win" not in GameStats().summary()
+
+
 def test_fow_self_play_marks_its_trajectories():
     cfg = Config()
     cfg.encoding.variant = "fow"

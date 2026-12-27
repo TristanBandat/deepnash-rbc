@@ -317,7 +317,7 @@ def run_async(cfg: Config | None = None) -> None:
     last: Dict = {}
     last_log = 0.0
     games_seen = start_games_seen  # cumulative across resumes (see checkpoint save)
-    game_stats = GameStats()
+    game_stats = GameStats(fixed_opponent=bool(cfg.train.fow_opponent))
     warmup_start = time.time()
     # Sticky bottom progress bar; all in-loop logging goes through tqdm.write so it
     # scrolls above the bar instead of mangling it. Disabled off a TTY (redirected

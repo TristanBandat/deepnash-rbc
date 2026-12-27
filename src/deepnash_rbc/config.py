@@ -191,6 +191,10 @@ class TrainConfig:
     # Fog of War only: take the openings of those games from this file instead of
     # playing random moves (one per line, UCI moves; see tools/make_fow_openings.py).
     fow_opening_file: str | None = None
+    # Fog of War only, for a diagnosis and never for a real model: the network plays
+    # every game against this fixed opponent (a name from fow/opponents.py) instead of
+    # itself, with a random color. Only its own moves are trained on. None = self-play.
+    fow_opponent: str | None = None
     checkpoint_every: int = 10_000
     checkpoint_dir: str = "checkpoints"
     seed: int = 0
@@ -317,6 +321,8 @@ def apply_variant(cfg: Config) -> Config:
             raise ValueError("network.piece_head is only built for encoding.variant 'fow'")
         if cfg.rnad.piece_moves < 1:
             raise ValueError("rnad.piece_moves must be at least 1")
+    if cfg.train.fow_opponent and variant != "fow":
+        raise ValueError("train.fow_opponent is only built for encoding.variant 'fow'")
     if variant == "fow":
         if not 0.0 <= cfg.train.fow_opening_share <= 1.0:
             raise ValueError("train.fow_opening_share must be between 0 and 1")
@@ -324,6 +330,14 @@ def apply_variant(cfg: Config) -> Config:
                 and not 1 <= cfg.train.fow_opening_moves < cfg.train.fow_max_turns):
             raise ValueError("train.fow_opening_moves must be at least 1 and below "
                              "train.fow_max_turns")
+        if cfg.train.fow_opponent:
+            from .fow.opponents import FOW_BASELINES
+
+            if cfg.train.fow_opponent not in FOW_BASELINES:
+                raise ValueError(f"unknown train.fow_opponent {cfg.train.fow_opponent!r} "
+                                 f"(expected one of: {', '.join(FOW_BASELINES)})")
+            if cfg.network.piece_head:
+                raise ValueError("network.piece_head needs self-play, not train.fow_opponent")
         if cfg.train.eval_opponents == TrainConfig().eval_opponents:
             cfg.train.eval_opponents = ("random", "attacker", "stockfish")
         if (cfg.network.arch in ("transformer", "xlstm")

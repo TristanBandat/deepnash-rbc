@@ -206,6 +206,28 @@ def test_learner_accepts_random_openings(arch):
     assert np.isfinite(out["loss"])
 
 
+def test_fixed_opponent_plays_the_other_side():
+    cfg = tiny()
+    cfg.train.fow_opponent = "attacker"
+    apply_variant(cfg)
+    random.seed(0)
+    torch.manual_seed(0)
+    net = make_net(cfg.encoding, cfg.network)
+    trajs = collect(net, CPU, cfg, 12)
+    assert len(trajs) == 12 and {t.white for t in trajs} == {True, False}
+    assert all(t.end and len(t) for t in trajs)
+    # an untrained net loses the decided games, so z is the network's own result
+    assert sum(t.z for t in trajs) < 0
+    assert np.isfinite(RNaDLearner(cfg, net, CPU).update(trajs)["loss"])
+
+
+def test_fixed_opponent_is_checked():
+    with pytest.raises(ValueError, match="fow_opponent"):
+        config_from_args(["--set", "encoding.variant=fow", "--set", "train.fow_opponent=nope"])
+    with pytest.raises(ValueError, match="fow_opponent"):
+        config_from_args(["--set", "train.fow_opponent=attacker"])
+
+
 @pytest.mark.parametrize("field, value", [("fow_opening_share", 1.5), ("fow_opening_moves", 0)])
 def test_opening_settings_are_checked(field, value):
     cfg = tiny()

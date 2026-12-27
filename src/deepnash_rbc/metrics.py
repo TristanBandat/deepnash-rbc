@@ -29,16 +29,19 @@ class GameStats:
     mean number of decisions per player, ``game_len_max`` the longest;
     ``end_<reason>`` the share of games that ended that way (``turn_limit`` is a
     game cut off by ``train.fow_max_turns``); ``white_win``, ``black_win`` and
-    ``draw`` the outcome shares, from the white player's trajectories.
+    ``draw`` the outcome shares, from the white player's trajectories. With a
+    ``fixed_opponent`` there is one trajectory per game, and ``win`` is the
+    network's score, a draw counting half.
 
     Short games are expected as the agents learn to capture kings, but games
     that keep shrinking while the ladder does not improve point to self-play
     exploiting itself, and they leave the sequence models few late positions.
     """
 
-    def __init__(self, window: int = 1024):
+    def __init__(self, window: int = 1024, fixed_opponent: bool = False):
         from collections import deque
 
+        self.fixed_opponent = fixed_opponent
         self.games = deque(maxlen=window)
 
     def add(self, traj) -> None:
@@ -57,6 +60,8 @@ class GameStats:
                 ends[end] = ends.get(end, 0) + 1
         for end, count in sorted(ends.items()):
             out[f"end_{end}"] = count / n
+        if self.fixed_opponent:
+            out["win"] = sum((g[2] + 1) / 2 for g in self.games) / n
         white = [g[2] for g in self.games if g[3] is True]
         if white:
             out["white_win"] = sum(z > 0 for z in white) / len(white)
