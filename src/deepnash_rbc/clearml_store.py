@@ -19,6 +19,7 @@ reads them unchanged. Its root is ``DEEPNASH_RUN_DIR`` (default
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import os
 import re
@@ -204,6 +205,27 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def upload_games(task, name: str, path: Path) -> None:
+    """Upload a results JSONL compressed, under the same artifact name. The checksum
+    of the uncompressed file goes along, so ``have`` can still be compared."""
+    data = path.read_bytes()
+    packed = path.with_name(path.name + ".gz")
+    packed.write_bytes(gzip.compress(data, 6, mtime=0))
+    task.upload_artifact(name, artifact_object=str(packed), wait_on_upload=True,
+                         metadata={"sha256": hashlib.sha256(data).hexdigest()})
+
+
+def _unpacked(path: Path) -> Path:
+    """``path``, or its uncompressed content if it came from :func:`upload_games`."""
+    with path.open("rb") as f:
+        if f.read(2) != b"\x1f\x8b":
+            return path
+    out = path.with_name(path.name + ".unpacked")
+    with gzip.open(path, "rb") as src, out.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return out
+
+
 def _latest_artifact(project: str, filename: str, status: list[str],
                      have: Optional[Path] = None) -> Optional[Path]:
     # A project that does not exist yet has no tasks. Any error is raised: taken
@@ -216,13 +238,14 @@ def _latest_artifact(project: str, filename: str, status: list[str],
         task = clearml.Task.get_task(task_id=tid)
         art = task.artifacts.get(filename)
         if art is not None:
-            if have is not None and have.exists() and art.hash == _sha256(have):
+            known = (art.metadata or {}).get("sha256") or art.hash
+            if have is not None and have.exists() and known == _sha256(have):
                 return have
             # not from the cache: a running task uploads its games again and again
             # under the same name, so an earlier copy may lack the later ones
             local = art.get_local_copy(raise_on_error=True, force_download=True)
             print(f"[store] {filename} from task {tid}")
-            return Path(local)
+            return _unpacked(Path(local))
     return None
 
 

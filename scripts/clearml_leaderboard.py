@@ -10,7 +10,7 @@ the leaderboard follows the ladder. The task
    them (none yet = an empty leaderboard),
 2. picks three checkpoints of every run on the ladder and plays only the games
    that are missing, so a new run costs only its own pairings,
-3. uploads both files as artifacts, the games also every ten minutes: a task that
+3. uploads both files as artifacts, the games compressed and also every ten minutes: a task that
    was stopped is continued by the next one,
 4. queues the games against misty (scripts/clearml_misty.py) for what is new.
 
@@ -94,7 +94,7 @@ def uploader(task, total: int, name: str, out: Path):
         nonlocal uploaded
         progress.update(done)
         if time.time() - uploaded > UPLOAD_EVERY:
-            task.upload_artifact(name, artifact_object=str(out), wait_on_upload=True)
+            store.upload_games(task, name, out)
             uploaded = time.time()
 
     return on_progress
@@ -128,7 +128,7 @@ def execute(task) -> None:
     on_progress = uploader(task, total, B.GAMES, out)
     B.play(tasks, players, rows, out, int(p["workers"]), settings["threshold"], on_progress)
     if rows:
-        task.upload_artifact(B.GAMES, artifact_object=str(out), wait_on_upload=True)
+        store.upload_games(task, B.GAMES, out)
     summary = B.write_summary(rows, selection, settings, work / B.SUMMARY)
     task.upload_artifact(B.SUMMARY, artifact_object=str(work / B.SUMMARY),
                          wait_on_upload=True)

@@ -93,7 +93,8 @@ def test_unchanged_files_are_not_downloaded(tmp_path, monkeypatch):
 
     def pull(games):
         server.write_text(games)
-        art = SimpleNamespace(hash=P.store._sha256(server), get_local_copy=download)
+        art = SimpleNamespace(hash=P.store._sha256(server), metadata={},
+                              get_local_copy=download)
         monkeypatch.setattr(P.store, "_clearml", lambda: SimpleNamespace(Task=SimpleNamespace(
             query_tasks=lambda **_: ["t"],
             get_task=lambda task_id: SimpleNamespace(artifacts={P.LEADERBOARD: art}))))
@@ -104,3 +105,24 @@ def test_unchanged_files_are_not_downloaded(tmp_path, monkeypatch):
     assert pull("a\n") == 1       # not here yet
     assert pull("a\n") == 1       # the same file
     assert pull("a\nb\n") == 2    # a game more
+
+
+def test_games_survive_the_compressed_upload(tmp_path, monkeypatch):
+    out, uploaded, downloads = tmp_path / P.LEADERBOARD, {}, []
+
+    def upload_artifact(name, artifact_object, wait_on_upload, metadata):
+        path = tmp_path / "server.jsonl.gz"
+        path.write_bytes(Path(artifact_object).read_bytes())
+        uploaded[name] = SimpleNamespace(
+            hash=P.store._sha256(path), metadata=metadata,
+            get_local_copy=lambda **_: downloads.append(1) or str(path))
+
+    out.write_text('{"a": 1}\n' * 1000)
+    P.store.upload_games(SimpleNamespace(upload_artifact=upload_artifact), P.LEADERBOARD, out)
+    monkeypatch.setattr(P.store, "_clearml", lambda: SimpleNamespace(Task=SimpleNamespace(
+        query_tasks=lambda **_: ["t"], get_task=lambda task_id: SimpleNamespace(artifacts=uploaded))))
+    assert P.store.latest_leaderboard_file("fow", P.LEADERBOARD, out) == out
+    assert not downloads  # known by the checksum of the uncompressed file
+    got = P.store.latest_leaderboard_file("fow", P.LEADERBOARD)
+    assert got.read_bytes() == out.read_bytes() and downloads
+    assert (tmp_path / "server.jsonl.gz").stat().st_size < out.stat().st_size / 10

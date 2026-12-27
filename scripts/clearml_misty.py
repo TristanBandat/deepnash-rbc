@@ -80,7 +80,7 @@ def execute(task) -> None:
     B.play(tasks, players, rows, out, int(p["workers"]), float(p["threshold"]),
            C.uploader(task, total, B.MISTY_GAMES, out))
     if rows:
-        task.upload_artifact(B.MISTY_GAMES, artifact_object=str(out), wait_on_upload=True)
+        store.upload_games(task, B.MISTY_GAMES, out)
     B.print_misty(rows)
     logger = task.get_logger()
     for board, runs in B.misty_scores(rows).items():
