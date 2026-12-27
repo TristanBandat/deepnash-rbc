@@ -1,0 +1,96 @@
+{
+  "_comment": "Which part of the learning rule keeps a Fog of War model from learning to take free pieces? The 8-frame ResNet of v0.66.0 with a looser score limit (rnad.neurd_clip 5 instead of 2.5), less weight on the final result (rnad.c_clip 0.6 or 0.3 instead of 1), both together, or a weaker value loss (rnad.value_coef 0.25 instead of 1), and a third seed of the unchanged setup and of c_clip 0.6. Controls: v0.66.0 (seed 0), v0.70.0 (seed 1) and the new seed 2. Only a clear gain in every seed counts. Judge by the openings board of the second leaderboard, free captures and king captures.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 8,
+    "rnad.eta": 0.5,
+    "train.total_iters": 80000,
+    "train.checkpoint_every": 10000,
+    "train.seed": 0
+  },
+  "runs": [
+    {
+      "name": "fow-resnet-h8-limit5-s0",
+      "overrides": {
+        "train.seed": 0,
+        "rnad.neurd_clip": 5.0
+      }
+    },
+    {
+      "name": "fow-resnet-h8-limit5-s1",
+      "overrides": {
+        "train.seed": 1,
+        "rnad.neurd_clip": 5.0
+      }
+    },
+    {
+      "name": "fow-resnet-h8-cclip06-limit5-s0",
+      "overrides": {
+        "train.seed": 0,
+        "rnad.c_clip": 0.6,
+        "rnad.neurd_clip": 5.0
+      }
+    },
+    {
+      "name": "fow-resnet-h8-cclip06-limit5-s1",
+      "overrides": {
+        "train.seed": 1,
+        "rnad.c_clip": 0.6,
+        "rnad.neurd_clip": 5.0
+      }
+    },
+    {
+      "name": "fow-resnet-h8-control-s2",
+      "overrides": {
+        "train.seed": 2
+      }
+    },
+    {
+      "name": "fow-resnet-h8-cclip06-s2",
+      "overrides": {
+        "train.seed": 2,
+        "rnad.c_clip": 0.6
+      }
+    },
+    {
+      "name": "fow-resnet-h8-value025-s0",
+      "overrides": {
+        "train.seed": 0,
+        "rnad.value_coef": 0.25
+      }
+    },
+    {
+      "name": "fow-resnet-h8-value025-s1",
+      "overrides": {
+        "train.seed": 1,
+        "rnad.value_coef": 0.25
+      }
+    },
+    {
+      "name": "fow-resnet-h8-cclip03-s0",
+      "overrides": {
+        "train.seed": 0,
+        "rnad.c_clip": 0.3
+      }
+    },
+    {
+      "name": "fow-resnet-h8-cclip03-s1",
+      "overrides": {
+        "train.seed": 1,
+        "rnad.c_clip": 0.3
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}

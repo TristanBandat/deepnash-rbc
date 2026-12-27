@@ -25,6 +25,9 @@ Two [campaigns](training.md#campaigns) are prepared:
 | `sweep_fow_piece_head.json` | 1 | Does a small ResNet (the settings of v0.66.0) learn more if it also predicts which pieces are lost soon? |
 | `sweep_fow_centred_scores.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if the outputs are centred before their limit (`rnad.neurd_center`)? |
 | `sweep_fow_batch128.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more with 128 instead of 32 trajectories per learner step? |
+| `sweep_fow_cclip.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if moves are judged more by the value estimate and less by the final result (`rnad.c_clip` 0.6)? |
+| `sweep_fow_learning_rule.json` | 10 | The same model with a looser score limit (`rnad.neurd_clip`), a lower `rnad.c_clip`, both, or a weaker value loss (`rnad.value_coef`), and a third seed |
+| `sweep_fow_batch128_160k.json` | 1 | v0.120.0, a run with 128 trajectories per learner step, trained on from 80,000 to 160,000 steps |
 | `sweep_fow_vs_attacker.json` | 1 | A diagnosis, not a self-play model: can v0.66.0 learn to beat `attacker` if it trains only against it (`train.fow_opponent`)? |
 | `sweep_fow_random_openings.json` | 3 | Does an xLSTM learn as much without the balanced openings? The model with 8 encoder blocks from `sweep_fow_encoder_depth.json`, with up to 30 random moves in half of its games, and it also predicts which pieces are lost soon |
 

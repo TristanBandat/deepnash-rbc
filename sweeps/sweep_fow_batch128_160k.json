@@ -1,0 +1,24 @@
+{
+  "_comment": "Does v0.120.0 (128 trajectories per learner step, seed 1) keep improving? Extends it in place from 80k to 160k steps, so its checkpoints up to 80k are the control. It was the only run of its kind still clearly improving at 80k. All other settings come from its own config.",
+  "runs": [
+    {
+      "name": "fow-resnet-h8-batch128-s1-160k",
+      "resume": "v0.120.0",
+      "overrides": {
+        "train.total_iters": 160000
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
