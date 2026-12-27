@@ -24,6 +24,7 @@ Two [campaigns](training.md#campaigns) are prepared:
 | `sweep_fow_enc16_240k.json` | 1 | v0.108.0, a model with 16 encoder blocks, trained on from 120,000 to 240,000 steps |
 | `sweep_fow_piece_head.json` | 1 | Does a small ResNet (the settings of v0.66.0) learn more if it also predicts which pieces are lost soon? |
 | `sweep_fow_centred_scores.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if the outputs are centred before their limit (`rnad.neurd_center`)? |
+| `sweep_fow_batch128.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more with 128 instead of 32 trajectories per learner step? |
 | `sweep_fow_random_openings.json` | 3 | Does an xLSTM learn as much without the balanced openings? The model with 8 encoder blocks from `sweep_fow_encoder_depth.json`, with up to 30 random moves in half of its games, and it also predicts which pieces are lost soon |
 
 Checkpoints know which game they were trained on. The two games have separate

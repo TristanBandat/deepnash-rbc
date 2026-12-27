@@ -1,0 +1,38 @@
+{
+  "_comment": "Does a Fog of War model learn more from larger batches? 128 instead of 32 trajectories per learner step, because the updates from two batches of 32 hardly agree. Controls: v0.66.0 (seed 0) and v0.70.0 (seed 1), the same 8-frame ResNet and length. Judge by the openings board of the second leaderboard, free captures and king captures.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 8,
+    "rnad.eta": 0.5,
+    "train.total_iters": 80000,
+    "train.checkpoint_every": 10000,
+    "train.seed": 0,
+    "train.batch_trajectories": 128
+  },
+  "runs": [
+    {
+      "name": "fow-resnet-h8-batch128-s0",
+      "overrides": {
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "fow-resnet-h8-batch128-s1",
+      "overrides": {
+        "train.seed": 1
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
