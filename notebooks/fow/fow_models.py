@@ -52,4 +52,6 @@ def describe(version: str) -> Model:
         name += " +openings" if cfg["train"].get("fow_opening_file") else " +random openings"
     if net.get("piece_head"):
         name += " +pieces"
+    if rnad.get("neurd_center"):
+        name += " +centred"
     return Model(name, cfg["train"]["seed"], token, group)
