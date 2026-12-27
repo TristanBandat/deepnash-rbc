@@ -54,4 +54,6 @@ def describe(version: str) -> Model:
         name += " +pieces"
     if rnad.get("neurd_center"):
         name += " +centred"
+    if cfg["train"].get("fow_opponent"):
+        name += f" vs {cfg['train']['fow_opponent']}"
     return Model(name, cfg["train"]["seed"], token, group)
