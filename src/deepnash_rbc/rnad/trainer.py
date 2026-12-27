@@ -432,7 +432,8 @@ class RNaDLearner:
             policy_loss = torch.zeros((), device=self.device)
             for sel, Lg, mask, logp_all, acts in head_data:
                 policy_loss = policy_loss + all_actions_neurd_loss(
-                    Lg, logp_all, mask, acts, adv_g[sel], beta=beta
+                    Lg, logp_all, mask, acts, adv_g[sel], beta=beta,
+                    center=self.cfg.rnad.neurd_center,
                 )
             policy_loss = policy_loss / max(N, 1)
         else:

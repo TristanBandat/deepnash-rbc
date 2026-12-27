@@ -98,6 +98,43 @@ def test_beta_clip_zeroes_runaway_gradient():
     assert logits.grad[0, 0] == 0.0
 
 
+def test_center_ignores_a_shared_level():
+    """Scores that all sit below -beta: uncentred, a push down is dropped; centred, the
+    update is that of the same scores around zero and leaves their mean alone."""
+    legal = torch.tensor([[True, True, True, False]])
+    base = torch.tensor([[0.5, 0.0, -0.5, 9.0]])
+    grads = {}
+    for shift in (0.0, -3.0):
+        for center in (False, True):
+            logits = (base + shift).requires_grad_()
+            logp = torch.log_softmax(logits.detach().masked_fill(~legal, -1e30), dim=1)
+            all_actions_neurd_loss(logits, logp, legal, torch.tensor([1]), torch.tensor([-1.0]),
+                                   beta=2.5, center=center).backward()
+            grads[shift, center] = logits.grad
+    assert grads[-3.0, False][0, 1] == 0.0
+    assert grads[-3.0, True][0, 1] > 0.0
+    assert torch.allclose(grads[-3.0, True], grads[0.0, True], atol=1e-6)
+    assert torch.allclose(grads[0.0, True].sum(), torch.tensor(0.0), atol=1e-6)
+    assert grads[0.0, True][0, 3] == 0.0
+
+
+def test_center_option_reaches_the_learner():
+    assert config_from_args([]).rnad.neurd_center is False
+    cfg = _tiny_cfg(True)
+    cfg.rnad.neurd_center = config_from_args(["--set", "rnad.neurd_center=true"]).rnad.neurd_center
+    torch.manual_seed(0)
+    net = DeepNashNet(cfg.encoding, cfg.network)
+    trajs = collect(net, torch.device("cpu"), cfg, n_games=1)
+    grads = []
+    for center in (False, True):
+        cfg.rnad.neurd_center = center
+        learner = RNaDLearner(cfg, net, torch.device("cpu"))
+        learner._apply_update = lambda totals, parts: {}
+        learner.update(trajs)
+        grads.append([p.grad.clone() for p in learner.net.parameters() if p.grad is not None])
+    assert any(not torch.allclose(a, b) for a, b in zip(*grads))
+
+
 # ---- CLI / env override plumbing ----------------------------------------
 
 

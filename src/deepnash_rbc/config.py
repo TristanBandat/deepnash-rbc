@@ -97,6 +97,10 @@ class RNaDConfig:
     # Logit threshold (beta). This is the mechanism that prevents logit runaway;
     # the huge old default effectively disabled it. ~2-3 matches NeuRD/OpenSpiel.
     neurd_clip: float = 2.5
+    # Subtract the mean score of the legal moves before the threshold, as OpenSpiel's
+    # R-NaD does. Without it the scores can drift to -beta together, where the threshold
+    # drops much of the update. All-actions NeuRD only; off = every run up to v0.116.
+    neurd_center: bool = False
     value_coef: float = 1.0
     # --- piece loss prediction (only with network.piece_head) ---
     piece_coef: float = 0.5  # weight of its squared error, summed over the piece types

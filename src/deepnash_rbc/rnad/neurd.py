@@ -44,6 +44,7 @@ def all_actions_neurd_loss(
     taken: torch.Tensor,       # [n]     index of the action actually taken
     adv_taken: torch.Tensor,   # [n]     v-trace advantage of the taken action == Q(taken)-V
     beta: float,
+    center: bool = False,
 ) -> torch.Tensor:
     """All-actions NeuRD (DeepNash form). Returns the summed per-step loss; the
     caller divides by the total step count for a global mean.
@@ -54,8 +55,13 @@ def all_actions_neurd_loss(
         adv(taken)   =  adv_taken * (1 - pi(taken))
         adv(a!=taken) = -adv_taken *      pi(taken)
     so every legal logit is updated. V(s) cancels (advantages are relative).
+    With ``center`` the mean over the legal logits is subtracted first (with
+    gradient), so the clip sees differences between moves, not their common level.
     Only `logits` carries gradient; policy/advantage/clip are stop-grad.
     """
+    if center:
+        mean = logits.masked_fill(~legal_mask, 0.0).sum(dim=1, keepdim=True)
+        logits = logits - mean / legal_mask.sum(dim=1, keepdim=True)
     n = logits.shape[0]
     rows = torch.arange(n, device=logits.device)
     pi = logp_all.exp().detach()                       # [n, H], 0 on illegal actions

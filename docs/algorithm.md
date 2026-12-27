@@ -138,6 +138,10 @@ adv(other)  = −A_t · π(chosen)                                   Σ_a π(a) 
 The clip stops logits from running away. `clip_a` is 0 when `y_a` is beyond ±β and
 `adv_a` would push it further, and 1 otherwise (`β = neurd_clip = 2.5`).
 
+With `neurd_center = true`, the average of `y` over the legal actions is subtracted from
+each `y_a` first. The clip then depends on the differences between moves and not on a
+level they all share. It is off by default.
+
 With `full_action_neurd = false`, only the chosen action is updated, with `A_t` itself.
 
 Code: `rnad/neurd.py`.

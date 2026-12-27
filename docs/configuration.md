@@ -39,6 +39,7 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `eta` | 0.2 | Pull towards the older policy. The strongest model uses 0.5 |
 | `iteration_steps` | 1000 | Steps until that policy is replaced |
 | `neurd_clip` | 2.5 | Limit for the network's outputs (β) |
+| `neurd_center` | false | Subtract the average output of the legal moves before that limit (only with `full_action_neurd`) |
 | `full_action_neurd` | true | Update all actions, not only the chosen one |
 | `piece_coef` | 0.5 | Weight of that prediction in the loss (`piece_head`) |
 | `piece_moves` | 4 | How many of the player's own moves it looks ahead (`piece_head`) |
