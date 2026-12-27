@@ -590,7 +590,7 @@ def _(
                              sample=style_pick.value == "ladder", sample_threshold=0.05)
         _board = FowBoard(FowSession(_bot, chess.WHITE if color_pick.value == "white"
                                      else chess.BLACK))
-        set_game((opponent_pick.selected_key, mo.ui.anywidget(_board)))
+        set_game((opponent_pick.selected_key, _board))
 
     # Needs a name: marimo drops a widget, and its callback, that nothing refers to.
     new_game = mo.ui.button(label="New game", kind="success", on_click=_start)
@@ -602,9 +602,11 @@ def _(
 
 @app.cell
 def _(get_game, mo):
+    # Wrapped here and not in the button's callback: elements made there get the button's id,
+    # and the next click on New game would go to the board.
     _game = get_game()
     mo.md("*No game yet. Pick an opponent and press New game.*") if _game is None else mo.vstack(
-        [mo.md(f"**{_game[0]}**"), _game[1]])
+        [mo.md(f"**{_game[0]}**"), mo.ui.anywidget(_game[1])])
     return
 
 
