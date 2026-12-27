@@ -1,0 +1,31 @@
+{
+  "_comment": "Does a Fog of War model learn more from self-play if a training-only head also predicts which pieces both sides lose over the next 4 moves? No engine and no piece values. Control: v0.66.0, the same 8-frame ResNet with the same seed and length. One seed: only a large difference counts. Judge by the openings board of the second leaderboard.",
+  "defaults": {
+    "encoding.variant": "fow",
+    "encoding.history": 8,
+    "rnad.eta": 0.5,
+    "train.total_iters": 80000,
+    "train.checkpoint_every": 10000,
+    "train.seed": 0
+  },
+  "runs": [
+    {
+      "name": "fow-resnet-h8-pieces",
+      "overrides": {
+        "network.piece_head": true
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
