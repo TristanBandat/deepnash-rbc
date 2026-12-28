@@ -1,0 +1,41 @@
+{
+  "_comment": "Does the noise of single learner steps hold the Fog of War models back? Trains v0.66.0 (ResNet, from 80k) and v0.92.0 (xLSTM, from 120k) on for 20000 steps with a fifth of their learning rate, and with the unchanged rate as the control. The step-by-step trace (scripts/clearml_trace.py) says that noise pulls the scores of king captures down and cancels part of the push towards free pieces. Expected: more king captures, little change for free pieces. Judge by free and king captures and by direct games from the held-out openings against the control and the starting checkpoint. Short tests, so no rating games.",
+  "runs": [
+    {
+      "name": "fow-resnet-h8-low-lr-s0",
+      "from": "v0.66.0@80000",
+      "bump": "patch",
+      "overrides": {
+        "rnad.lr": 1e-05,
+        "train.total_iters": 100000
+      }
+    },
+    {
+      "name": "fow-resnet-h8-same-lr-s0",
+      "from": "v0.66.0@80000",
+      "bump": "patch",
+      "overrides": {
+        "rnad.lr": 5e-05,
+        "train.total_iters": 100000
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-low-lr-s0",
+      "from": "v0.92.0@120000",
+      "bump": "patch",
+      "overrides": {
+        "rnad.lr": 2e-05,
+        "train.total_iters": 140000
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-same-lr-s0",
+      "from": "v0.92.0@120000",
+      "bump": "patch",
+      "overrides": {
+        "rnad.lr": 0.0001,
+        "train.total_iters": 140000
+      }
+    }
+  ]
+}
