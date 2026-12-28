@@ -161,9 +161,7 @@ class RNaDConfig:
 
 @dataclass
 class TrainConfig:
-    games_per_iter: int = (
-        8  # self-play games collected before each learner update batch
-    )
+    games_per_iter: int = 8  # self-play games before each learner update batch
     learner_steps_per_iter: int = 4
     total_iters: int = 80_000
     batch_trajectories: int = 32  # trajectories sampled from buffer per learner step
@@ -227,9 +225,7 @@ class TrainConfig:
     # None for fresh runs and in-place resumes.
     fork_source: str | None = None
     # --- evaluation / skill metrics ---
-    # eval_every: int = 50        # run a skill eval every N iterations (0 disables)
-    # eval_every: int = 10_000
-    eval_every: int = 0
+    eval_every: int = 0  # run a skill eval every N iterations (0 disables)
     eval_games: int = 50  # games per opponent (split evenly across colors)
     # Eval action selection: False = argmax (greedy, deterministic -- current
     # default). True = sample the masked softmax at eval time.
@@ -284,9 +280,7 @@ class TrainConfig:
     traj_queue_size: int = 256  # actor->learner queue cap (backpressure)
     min_buffer_to_train: int = 64  # warmup: learner waits for this many trajectories
     drain_per_cycle: int = 64  # max trajectories pulled from queue per learner cycle
-    weight_broadcast_every: int = (
-        20  # push fresh weights to actors every N learner steps
-    )
+    weight_broadcast_every: int = 20  # push fresh weights to actors every N learner steps
     # Batch prefetch: sample + collate the next batch (flatten + pin_memory of
     # the deduplicated observations, see replay.py) on a background thread so it
     # overlaps the GPU step. Depth = max batches staged ahead; 0 disables

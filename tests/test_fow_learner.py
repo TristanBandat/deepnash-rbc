@@ -277,10 +277,14 @@ def test_lost_pieces_are_counted_from_each_players_side():
     white, black = trajs
     pawn, bishop, enemy = 0, 2, 6
     # white: takes a pawn and loses one, then nothing, then loses the bishop
-    want = np.zeros((3, 12)); want[0, [pawn, enemy + pawn]] = 1; want[2, bishop] = 1
+    want = np.zeros((3, 12))
+    want[0, [pawn, enemy + pawn]] = 1
+    want[2, bishop] = 1
     assert np.array_equal(white.lost, want)
     # black: takes a pawn, then nothing, then takes the bishop at the end of the game
-    want = np.zeros((3, 12)); want[0, enemy + pawn] = 1; want[2, enemy + bishop] = 1
+    want = np.zeros((3, 12))
+    want[0, enemy + pawn] = 1
+    want[2, enemy + bishop] = 1
     assert np.array_equal(black.lost, want)
     _note_losses(trajs, game, moves=50)  # looks no further than the end
     assert white.lost[0, [pawn, bishop, enemy + pawn]].tolist() == [1, 1, 1]

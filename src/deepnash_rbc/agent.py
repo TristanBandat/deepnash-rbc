@@ -21,7 +21,7 @@ import torch
 from reconchess import Player, WinReason
 from reconchess.history import GameHistory
 
-from .encoding.moves import build_move_index, move_to_index, PASS_INDEX
+from .encoding.moves import build_move_index, PASS_INDEX
 from .encoding.observation import ObservationEncoder
 from .replay import MOVE, SENSE, Step, Trajectory
 

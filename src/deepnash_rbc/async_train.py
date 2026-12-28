@@ -437,7 +437,7 @@ def run_async(cfg: Config | None = None) -> None:
 def _qsize(q) -> int:
     try:
         return q.qsize()
-    except (NotImplementedError, Exception):
+    except NotImplementedError:  # macOS
         return -1
 
 

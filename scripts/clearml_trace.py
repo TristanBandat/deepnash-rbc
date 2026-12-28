@@ -28,7 +28,6 @@ import argparse
 import json
 import os
 import random
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -312,7 +311,7 @@ class TracedLearner(RNaDLearner):
         row["delta"] = (new - self.now).tolist()
         self.now = new
         if detail:
-            row.update(self.explain(parts, h, before, buffers, new, row["delta"]))
+            row.update(self.explain(parts, h, before, buffers, new))
             if has_own:
                 scale = self.scale
                 row["own_n"] = own.n[0]
@@ -332,7 +331,7 @@ class TracedLearner(RNaDLearner):
             self.learn()
         return out
 
-    def explain(self, parts, h, before, buffers, new, delta) -> dict:
+    def explain(self, parts, h, before, buffers, new) -> dict:
         clipped = flat(p.grad if p.grad is not None else torch.zeros_like(p)
                        for p in self.params)
         full = parts[:4].sum(0)

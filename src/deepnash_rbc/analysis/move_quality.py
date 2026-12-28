@@ -28,8 +28,8 @@ reported rather than hidden so coverage is honest).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from typing import List, Optional
 
 import chess
 from reconchess.history import GameHistory

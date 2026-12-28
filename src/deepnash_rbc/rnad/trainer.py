@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import copy
 import math
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -212,7 +213,7 @@ class RNaDLearner:
         amp_ctx = (
             torch.autocast(device_type=self.device.type, dtype=torch.bfloat16)
             if self.amp
-            else _nullcontext()
+            else nullcontext()
         )
         if self.arch == "resnet":
             obs, heads, actions, behavior_logp, legals = self._to_device(col)
@@ -765,11 +766,3 @@ class RNaDLearner:
 
         entropy = torch.cat(ent_terms).mean() if ent_terms else torch.zeros((), device=self.device)
         return logp, taken_logit, entropy, head_data
-
-
-class _nullcontext:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, *exc):
-        return False
