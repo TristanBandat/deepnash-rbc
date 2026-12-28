@@ -1,0 +1,33 @@
+{
+  "_comment": "The square xLSTM of v0.92.0 with the move output read from the right square (network.aligned_moves). Up to v0.132 nearly every move's score came from an unrelated square. Everything else is as in v0.92.0, which is the control at the same step and seed. Judge by direct games from the held-out openings, by attacker, king captures and free pieces.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "train.total_iters": 120000,
+        "train.max_batch_frames": 6000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "network.aligned_moves": true,
+        "train.seed": 0
+      }
+    }
+  ]
+}
