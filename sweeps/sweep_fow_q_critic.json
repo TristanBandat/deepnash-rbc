@@ -1,0 +1,66 @@
+{
+  "_comment": "Does the corrected square xLSTM (network.aligned_moves, v0.133.0) learn more in pure self-play if a second network judges every legal move (rnad.q_critic)? Without it only the played move gives a signal, so a rare good move is learned in proportion to its probability. Once with the judge's estimate alone, once corrected by the result of the played move (rnad.q_correction 1). Control: v0.133.0 at the same step, same seed. max_batch_frames is halved for the memory of the second network, which does not change the gradient. Judge by direct games from the held-out openings and against attacker at the same step. Short tests, so no rating games.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-critic-s0",
+      "bump": "patch",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "network.aligned_moves": true
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-critic-corrected-s0",
+      "bump": "patch",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true
+      }
+    }
+  ]
+}
