@@ -38,5 +38,8 @@ results/rbc_games/histories/
 /site/
 /.cache/
 
+# Chunks of scripts/clearml_all_openings.py
+results/leaderboard_fow_all/
+
 # Built Chipzen bot (deploy/chipzen/build.py)
 /build/

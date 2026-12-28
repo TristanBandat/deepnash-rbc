@@ -68,6 +68,11 @@ The games are in `results/leaderboard_fow.jsonl` and what is made from them in
 every Fog of War tournament queues `scripts/clearml_leaderboard.py`, which adds the new
 run, and `tools/clearml_pull.py` downloads both files.
 
+`scripts/clearml_all_openings.py` plays the other 90 openings for the players the leaderboard has
+when it is started. It works in chunks of 30 minutes with low priority: only one chunk is in the
+queue at a time, and it stops early when another task waits. `--status` shows how far it is,
+`--collect` downloads the games and writes `results/leaderboard_fow_all_summary.json`.
+
 The same checkpoints also play [misty](fog-of-war.md#misty), as many games as against any
 other opponent. misty needs a second per move, so its games are in a file of their own,
 `results/leaderboard_fow_misty.jsonl`, and not in the ratings. On ClearML, every leaderboard
