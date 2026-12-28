@@ -77,6 +77,12 @@ class NetworkConfig:
     square_dim: int = 64  # width of a square token and of the mixer in "square"
     square_global: bool = True  # add the projected mean frame token to every square token
     square_readout_blocks: int = 1  # residual blocks over the square context map
+    # Read a move's score at the square the move starts from. The action index counts 73
+    # planes per square, the convolution gives 64 squares per plane, and up to v0.132 the
+    # output was flattened without swapping the two, so nearly every score came from an
+    # unrelated square. Off by default because checkpoints without this field were trained
+    # that way; new runs should switch it on.
+    aligned_moves: bool = False
     # Fog of War only: a training-only head that predicts how many pieces of each type
     # both sides lose over the next rnad.piece_moves moves. The targets are counts from
     # the self-play games themselves, no piece values. Acting never uses it.

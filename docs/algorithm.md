@@ -69,7 +69,7 @@ the same numbers as training on whole games.
 |---|---|
 | Value | `Conv1×1 → norm → ReLU → Linear(64, 128) → ReLU → Linear(128, 1) → tanh` |
 | Sense | `Conv1×1`, one channel |
-| Move | `Conv1×1`, 73 channels; passing is a `Linear` on the average over the board |
+| Move | `Conv1×1`, 73 channels; passing is a `Linear` on the average over the board. With `aligned_moves = true` the output of a square scores the moves that start there; the default keeps the mixed-up order of the models up to v0.132 |
 
 | Parameters | RBC | Fog of War |
 |---|---|---|

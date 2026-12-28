@@ -37,6 +37,13 @@ class ResidualBlock(nn.Module):
         return torch.relu(x + y)
 
 
+def _flatten_moves(planes: torch.Tensor, aligned: bool) -> torch.Tensor:
+    """[B, 73, 8, 8] -> [B, 4672] in the order of the action index, from_square * 73 + plane.
+    Without ``aligned`` in the old order, see NetworkConfig.aligned_moves."""
+    planes = planes.flatten(2)
+    return (planes.transpose(1, 2) if aligned else planes).flatten(1)
+
+
 def _piece_head(channels: int, net: NetworkConfig) -> nn.Module | None:
     """Predicts the pieces both sides lose soon (NetworkConfig.piece_head): [M, 12]."""
     if not net.piece_head:
@@ -75,6 +82,7 @@ class DeepNashNet(nn.Module):
 
         # move head: conv -> [B,73,8,8] -> 4672 logits, + scalar pass logit
         self.move_conv = nn.Conv2d(c, MOVE_PLANES // 64, 1)  # 73 planes
+        self.aligned_moves = net.aligned_moves
         self.pass_fc = nn.Linear(c, 1)
         self.piece_head = _piece_head(c, net)
 
@@ -87,7 +95,7 @@ class DeepNashNet(nn.Module):
 
         sense_logits = self.sense_conv(h).reshape(b, 64)
 
-        move_planes = self.move_conv(h).reshape(b, -1)  # [B, 4672]
+        move_planes = _flatten_moves(self.move_conv(h), self.aligned_moves)  # [B, 4672]
         pooled = h.mean(dim=(2, 3))  # [B, C]
         pass_logit = self.pass_fc(pooled)  # [B, 1]
         move_logits = torch.cat([move_planes, pass_logit], dim=1)  # [B, 4673]
@@ -609,6 +617,7 @@ class TemporalNet(nn.Module):
         )
         self.sense_conv = nn.Conv2d(c, 1, 1)
         self.move_conv = nn.Conv2d(c, MOVE_PLANES // 64, 1)  # 73 planes
+        self.aligned_moves = net.aligned_moves
         self.pass_fc = nn.Linear(c, 1)
         self.piece_head = _piece_head(c, net)
 
@@ -645,7 +654,7 @@ class TemporalNet(nn.Module):
         m = fused.size(0)
         value = self.value_fc(self.value_conv(fused).reshape(m, 64)).squeeze(-1)
         sense_logits = self.sense_conv(fused).reshape(m, 64)
-        move_planes = self.move_conv(fused).reshape(m, -1)  # [M, 4672]
+        move_planes = _flatten_moves(self.move_conv(fused), self.aligned_moves)  # [M, 4672]
         pass_logit = self.pass_fc(fused.mean(dim=(2, 3)))  # [M, 1]
         move_logits = torch.cat([move_planes, pass_logit], dim=1)  # [M, 4673]
         return value, sense_logits, move_logits

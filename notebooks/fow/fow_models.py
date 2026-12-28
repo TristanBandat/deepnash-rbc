@@ -50,6 +50,8 @@ def describe(version: str) -> Model:
             name += f" lr{rnad['lr']:.0e}".replace("e-0", "e-")
     if cfg["train"].get("fow_opening_share"):
         name += " +openings" if cfg["train"].get("fow_opening_file") else " +random openings"
+    if net.get("aligned_moves"):
+        name += " +aligned"
     if net.get("piece_head"):
         name += " +pieces"
     if rnad.get("neurd_center"):
