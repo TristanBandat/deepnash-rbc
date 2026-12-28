@@ -24,7 +24,7 @@ Two [campaigns](training.md#campaigns) are prepared:
 | `sweep_fow_enc16_240k.json` | 1 | v0.108.0, a model with 16 encoder blocks, trained on from 120,000 to 240,000 steps |
 | `sweep_fow_piece_head.json` | 1 | Does a small ResNet (the settings of v0.66.0) learn more if it also predicts which pieces are lost soon? |
 | `sweep_fow_centred_scores.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if the outputs are centred before their limit (`rnad.neurd_center`)? |
-| `sweep_fow_aligned.json` | 2 | Does the xLSTM of v0.92.0 learn more if every move is scored at the square it starts from (`network.aligned_moves`)? |
+| `sweep_fow_aligned.json` | 3 | Do the xLSTM of v0.92.0 and the ResNet of v0.66.0 learn more if every move is scored at the square it starts from (`network.aligned_moves`)? |
 | `sweep_fow_q_critic.json` | 2 | Does the corrected xLSTM learn more if a second network scores every legal move (`rnad.q_critic`)? Short tests |
 | `sweep_fow_batch128.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more with 128 instead of 32 trajectories per learner step? |
 | `sweep_fow_cclip.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if moves are judged more by the value estimate and less by the final result (`rnad.c_clip` 0.6)? |

@@ -1,5 +1,5 @@
 {
-  "_comment": "The square xLSTM of v0.92.0 with the move output read from the right square (network.aligned_moves). Up to v0.132 nearly every move's score came from an unrelated square. Everything else is as in v0.92.0, which is the control at the same step and seed. Judge by direct games from the held-out openings, by attacker, king captures and free pieces.",
+  "_comment": "The square xLSTM of v0.92.0 with the move output read from the right square (network.aligned_moves). Up to v0.132 nearly every move's score came from an unrelated square. Everything else is as in v0.92.0, which is the control at the same step and seed. Judge by direct games from the held-out openings, by attacker, king captures and free pieces. The ResNet run is v0.66.0 (its control, same seed) with the same fix.",
   "runs": [
     {
       "name": "fow-xlstm-mixed-sq64-aligned-s0",
@@ -55,6 +55,18 @@
         "train.progress": false,
         "network.aligned_moves": true,
         "train.seed": 1
+      }
+    },
+    {
+      "name": "fow-resnet-h8-aligned-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 8,
+        "rnad.eta": 0.5,
+        "train.total_iters": 80000,
+        "train.checkpoint_every": 10000,
+        "train.seed": 0,
+        "network.aligned_moves": true
       }
     }
   ]
