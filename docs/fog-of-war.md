@@ -26,6 +26,7 @@ Two [campaigns](training.md#campaigns) are prepared:
 | `sweep_fow_centred_scores.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if the outputs are centred before their limit (`rnad.neurd_center`)? |
 | `sweep_fow_aligned.json` | 3 | Do the xLSTM of v0.92.0 and the ResNet of v0.66.0 learn more if every move is scored at the square it starts from (`network.aligned_moves`)? |
 | `sweep_fow_q_critic.json` | 2 | Does the corrected xLSTM learn more if a second network scores every legal move (`rnad.q_critic`)? Short tests |
+| `sweep_fow_own_view.json` | 1 | Does the corrected xLSTM learn more if the board is turned to the player's own side (`network.own_view`)? |
 | `sweep_fow_aligned_design.json` | 5 | Which design of the corrected xLSTM learns most? One memory for the whole board, a deeper encoder, `rnad.c_clip` 0.3, a wider memory, or an LSTM |
 | `sweep_fow_batch128.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more with 128 instead of 32 trajectories per learner step? |
 | `sweep_fow_cclip.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if moves are judged more by the value estimate and less by the final result (`rnad.c_clip` 0.6)? |
