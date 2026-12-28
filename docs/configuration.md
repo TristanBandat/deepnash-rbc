@@ -41,6 +41,8 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `neurd_clip` | 2.5 | Limit for the network's outputs (β) |
 | `neurd_center` | false | Subtract the average output of the legal moves before that limit (only with `full_action_neurd`) |
 | `full_action_neurd` | true | Update all actions, not only the chosen one |
+| `q_critic` | false | A second network scores every legal action for the policy update ([algorithm](algorithm.md#a-separate-critic)). About twice the learner's work and memory |
+| `q_correction` | 0 | How much the result of the chosen action corrects that score in the policy update, 0 to 1 (`q_critic`) |
 | `piece_coef` | 0.5 | Weight of that prediction in the loss (`piece_head`) |
 | `piece_moves` | 4 | How many of the player's own moves it looks ahead (`piece_head`) |
 | `rho_clip`, `c_clip` | 1, 1 | Limits for v-trace |

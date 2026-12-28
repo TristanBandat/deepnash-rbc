@@ -102,6 +102,16 @@ class RNaDConfig:
     # drops much of the update. All-actions NeuRD only; off = every run up to v0.116.
     neurd_center: bool = False
     value_coef: float = 1.0
+    # A second network of the same shape judges the moves: it learns one value per legal
+    # action (Q) from the results of the actions played, and the policy update uses it for
+    # every legal action. Without it only the played action gives a signal, so a rare action
+    # is learned in proportion to its probability. The policy net's value head is then
+    # unused and untrained. Needs fast_learner and all-actions NeuRD; roughly doubles the
+    # learner's work and memory, the actors are not affected.
+    q_critic: bool = False
+    # Weight of what the played action's result adds to its Q in the policy update
+    # (0: the judge's estimate only, 1: corrects the judge's errors, with more noise).
+    q_correction: float = 0.0
     # --- piece loss prediction (only with network.piece_head) ---
     piece_coef: float = 0.5  # weight of its squared error, summed over the piece types
     piece_moves: int = 4  # how many of the player's own moves it looks ahead

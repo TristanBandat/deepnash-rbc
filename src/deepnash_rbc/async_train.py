@@ -91,6 +91,13 @@ def load_resume(
         learner.reg_net.load_state_dict(learner.net.state_dict())
         print("[resume] checkpoint has no pi_reg; seeding it from the resumed net")
     learner.reg_net.eval()
+    if learner.critic is not None:
+        if "critic" in ck:
+            learner.critic.load_state_dict(ck["critic"])
+            learner.critic_opt.load_state_dict(ck["critic_opt"])
+        else:
+            learner.start_critic()
+            print("[resume] checkpoint has no critic; starting it from the resumed net")
     learner.iteration = int(
         ck.get("iteration", step // max(1, learner.cfg.rnad.iteration_steps))
     )
@@ -286,6 +293,9 @@ def run_async(cfg: Config | None = None) -> None:
                     "reg_net": learner.reg_net.state_dict(),
                     "iteration": learner.iteration,
                     "games_seen": games_seen,
+                    **({} if learner.critic is None else {
+                        "critic": learner.critic.state_dict(),
+                        "critic_opt": learner.critic_opt.state_dict()}),
                     "net_cfg": asdict(cfg.network), "enc_cfg": asdict(cfg.encoding)}, path)
         tqdm.write(f"[async] saved {path}{note}")
         tracker.register_checkpoint(path, step)

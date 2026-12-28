@@ -45,7 +45,7 @@ import torch
 from ..config import Config
 from ..replay import Trajectory
 from ..encoding.moves import MOVE_ACTIONS
-from .neurd import all_actions_neurd_loss, neurd_loss
+from .neurd import all_actions_neurd_loss, neurd_loss, thresholded_loss
 from .transform import transform_rewards
 from .vtrace import vtrace
 
@@ -123,6 +123,12 @@ class RNaDLearner:
         self.opt = torch.optim.Adam(self.net.parameters(), lr=cfg.rnad.lr)
         self.steps = 0
         self.iteration = 0
+        self.critic = self.critic_opt = None
+        if cfg.rnad.q_critic:
+            if self.piece_head or cfg.rnad.neurd_center or not cfg.rnad.full_action_neurd:
+                raise ValueError("rnad.q_critic needs all-actions NeuRD and does not "
+                                 "support network.piece_head or rnad.neurd_center")
+            self.start_critic()
 
         self.fast = cfg.rnad.fast_learner if fast is None else fast
         self.amp = bool(cfg.rnad.amp) and device.type == "cuda"
@@ -135,6 +141,17 @@ class RNaDLearner:
         else:
             self._fwd = self.net
             self._reg_fwd = self.reg_net
+        if self.critic is not None and not self.fast:
+            raise ValueError("rnad.q_critic needs rnad.fast_learner")
+
+    def start_critic(self) -> None:
+        """The judge of rnad.q_critic: a copy of the policy net whose action scores, read
+        as Q minus the value, start at zero."""
+        self.critic = copy.deepcopy(self.net)
+        for head in (self.critic.sense_conv, self.critic.move_conv, self.critic.pass_fc):
+            torch.nn.init.zeros_(head.weight)
+            torch.nn.init.zeros_(head.bias)
+        self.critic_opt = torch.optim.Adam(self.critic.parameters(), lr=self.cfg.rnad.lr)
 
     # -- outer loop: regularization-policy swap ------------------------------
     def maybe_swap_reg(self) -> None:
@@ -151,6 +168,9 @@ class RNaDLearner:
         if col is None:
             return {}
         self.net.train()
+        if self.critic is not None:
+            self.critic.train()
+            self.critic_opt.zero_grad(set_to_none=True)
 
         # A temporal batch is padded to [Tmax, B] (see _to_device_seq), so its
         # activation memory scales with Tmax * B -- one outlier trajectory pads
@@ -198,6 +218,7 @@ class RNaDLearner:
             obs, heads, actions, behavior_logp, legals = self._to_device(col)
             with amp_ctx:
                 value, sense_logits, move_logits, *lost = self._fwd(obs, **extra)  # current policy
+                judged = self.critic(obs) if self.critic is not None else None
                 with torch.no_grad():
                     _, sense_reg, move_reg = self._reg_fwd(obs)      # regularization
         else:
@@ -206,6 +227,7 @@ class RNaDLearner:
             )
             with amp_ctx:
                 value, sense_logits, move_logits, *lost = self._fwd(seq, valid, **extra)  # [T,B,*]
+                judged = self.critic(seq, valid) if self.critic is not None else None
                 with torch.no_grad():
                     _, sense_reg, move_reg = self._reg_fwd(seq, valid)
             # gather [T,B,*] back to flat [N,*] in trajectory-step (glob) order, so
@@ -214,6 +236,8 @@ class RNaDLearner:
             sense_logits, move_logits = sense_logits[rows, cols], move_logits[rows, cols]
             sense_reg, move_reg = sense_reg[rows, cols], move_reg[rows, cols]
             lost = [x[rows, cols] for x in lost]
+            if judged is not None:
+                judged = [x[rows, cols] for x in judged]
         value = value.float()
         sense_logits, move_logits = sense_logits.float(), move_logits.float()
         sense_reg, move_reg = sense_reg.float(), move_reg.float()
@@ -225,9 +249,13 @@ class RNaDLearner:
             logp, taken_logit, entropy, head_data = self._grouped_fast(
                 {0: sense_logits, 1: move_logits}, head_sel, want_extra=True
             )
-            logp_reg, _, _, _ = self._grouped_fast(
-                {0: sense_reg, 1: move_reg}, head_sel, want_extra=False
+            logp_reg, _, _, reg_data = self._grouped_fast(
+                {0: sense_reg, 1: move_reg}, head_sel, want_extra=judged is not None
             )
+            if judged is not None:
+                return self._judged_backward(
+                    col, judged, logp, logp_reg, behavior_logp, head_data, reg_data,
+                    entropy, scale)
             adv_g, vs_g = self._vtrace_fast(
                 trajectories, lengths, value, logp, logp_reg, behavior_logp
             )
@@ -453,6 +481,61 @@ class RNaDLearner:
         stats = torch.stack([x.detach() for x in logged])
         return stats if scale == 1.0 else stats * scale
 
+    def _judged_backward(self, col, judged, logp, logp_reg, behavior_logp, head_data,
+                         reg_data, entropy, scale: float) -> torch.Tensor:
+        """Losses of rnad.q_critic. For every legal action a of a step
+
+            Q(a) = v + A(a) - sum_b pi(b) A(b)          v, A: the critic's outputs
+            advantage(a) = Q(a) - v - eta * (log pi(a)/pi_reg(a) - KL(pi || pi_reg))
+
+        so the penalty of the step itself is exact, not sampled. The value for v-trace is
+        V = v - eta * KL. Q of the played action learns r_t + gamma * v_{t+1}, the v-trace
+        target of the next step (the result z after the last one)."""
+        r = self.cfg.rnad
+        n = len(logp)
+        v = judged[0].float()
+        scores = {0: judged[1], 1: judged[2]}
+        head_of = {id(sel): h for h, (sel, *_) in zip(self._heads_present(col), head_data)}
+        parts, state_value = [], torch.empty(n, device=self.device)
+        q_taken = torch.empty(n, device=self.device)
+        for (sel, logits, mask, logp_all, acts), (_, _, _, reg_all, _) in zip(head_data, reg_data):
+            rows = torch.arange(len(sel), device=self.device)
+            pi = logp_all.detach().exp()
+            a = scores[head_of[id(sel)]][sel].float().masked_fill(~mask, 0.0)
+            rel = a - (pi * a).sum(1, keepdim=True)                       # Q - v
+            q_taken[sel] = v[sel] + rel[rows, acts]
+            ratio = (logp_all.detach() - reg_all).masked_fill(~mask, 0.0)
+            kl = (pi * ratio).sum(1, keepdim=True)
+            state_value[sel] = (v[sel].detach() - r.eta * kl[:, 0])
+            adv = (rel.detach() - r.eta * (ratio - kl)).masked_fill(~mask, 0.0)
+            parts.append((sel, logits, mask, pi, rows, acts, adv))
+        _, vs = self._vtrace_fast(col.trajectories, col.lengths, state_value, logp, logp_reg,
+                                  behavior_logp)
+        last = torch.tensor(np.cumsum(col.lengths) - 1, device=self.device)
+        target = torch.zeros(n, device=self.device)
+        target[:-1] = r.gamma * vs[1:]
+        target[last] = torch.tensor([t.z for t in col.trajectories], device=self.device,
+                                    dtype=torch.float32)
+        critic_loss = ((target - q_taken) ** 2).mean()
+
+        policy_loss = torch.zeros((), device=self.device)
+        for sel, logits, mask, pi, rows, acts, adv in parts:
+            if r.q_correction:
+                miss = r.q_correction * (target - q_taken.detach())[sel] * torch.exp(
+                    (logp.detach() - behavior_logp)[sel]).clamp(max=r.rho_clip)
+                adv = adv - pi * miss.unsqueeze(1)
+                adv[rows, acts] += miss
+            policy_loss = policy_loss + thresholded_loss(logits, mask, adv, r.neurd_clip)
+        policy_loss = policy_loss / max(n, 1)
+        loss = policy_loss + r.value_coef * critic_loss
+        (loss * scale).backward()
+        return scale * torch.stack([x.detach() for x in (
+            loss, policy_loss, critic_loss, entropy, target.mean(), (target ** 2).mean())])
+
+    @staticmethod
+    def _heads_present(col) -> List[int]:
+        return [h for h in (0, 1) if bool((col.heads == h).any())]
+
     # -- optimizer step (once per learner step, after every micro-batch) ------
     def _apply_update(self, totals: torch.Tensor, n_parts: int) -> dict:
         torch.nn.utils.clip_grad_norm_(self.net.parameters(), self.cfg.rnad.grad_clip)
@@ -462,6 +545,11 @@ class RNaDLearner:
         for g in self.opt.param_groups:
             g["lr"] = lr
         self.opt.step()
+        if self.critic is not None:
+            torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.cfg.rnad.grad_clip)
+            for g in self.critic_opt.param_groups:
+                g["lr"] = lr
+            self.critic_opt.step()
 
         self.steps += 1
         self.maybe_swap_reg()
@@ -476,7 +564,11 @@ class RNaDLearner:
             "iteration": self.iteration,
             "steps": self.steps,
         }
-        if piece:
+        if self.critic is not None:
+            # share of the variance of its targets that the critic explains
+            mean, square = piece
+            out["q_explained"] = 1.0 - vl / max(square - mean ** 2, 1e-6)
+        elif piece:
             out["piece_loss"] = piece[0]
         if n_parts > 1:  # only logged when the frame budget actually split a batch
             out["micro_batches"] = n_parts

@@ -146,6 +146,30 @@ With `full_action_neurd = false`, only the chosen action is updated, with `A_t` 
 
 Code: `rnad/neurd.py`.
 
+### A separate critic
+
+The estimate above gives an action a signal only when it is played. On average the push on
+an action is therefore multiplied by its probability, so a good move that is played 7% of
+the time is learned at 7% of the speed that NeuRD asks for. With `q_critic = true` a second
+network of the same shape, the critic, gives a value `v` and a score `A(a)` for every legal
+action:
+
+```
+Q(a)   = v + A(a) − Σ_b π(b) · A(b)
+adv(a) = Q(a) − v − η · ( log π(a)/π_reg(a) − KL(π ‖ π_reg) )
+```
+
+The penalty of the decision itself is exact here, for every action. `Q` of the chosen action
+learns `r_t + γ · v_{t+1}` (squared error, weight `value_coef`), where `v_{t+1}` is the
+v-trace target of the next decision, computed with `V = v − η · KL`. `q_correction` adds that
+fraction of the critic's error on the chosen action to the policy update.
+
+The critic shares no layers with the policy and has its own Adam. The actors never see it.
+The policy network's own value output is not trained then. It is off by default, and
+continuing a run that had no critic starts one from the policy network.
+
+Code: `_judged_backward` in `rnad/trainer.py`.
+
 ## Loss and optimizer
 
 ```

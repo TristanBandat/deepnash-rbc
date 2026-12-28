@@ -70,6 +70,13 @@ def all_actions_neurd_loss(
     baseline = (pi[rows, taken] * adv_taken).unsqueeze(1)  # E_pi[Q - V]
     adv_act = (qrel - baseline).detach()                # [n, H]
 
+    return thresholded_loss(logits, legal_mask, adv_act, beta)
+
+
+def thresholded_loss(logits: torch.Tensor, legal_mask: torch.Tensor,
+                     adv_act: torch.Tensor, beta: float) -> torch.Tensor:
+    """NeuRD for given advantages [n, H] of all actions, summed over actions and steps.
+    An action's term is dropped where it would push a logit further beyond +/-beta."""
     lg = logits.detach()
     can_increase = (lg < beta) | (adv_act < 0)
     can_decrease = (lg > -beta) | (adv_act > 0)
