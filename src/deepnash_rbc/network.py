@@ -20,7 +20,7 @@ import torch
 import torch.nn as nn
 
 from .config import NetworkConfig, EncodingConfig, check_network
-from .encoding.moves import MOVE_PLANES
+from .encoding.moves import MOVE_PLANES, mirrored_planes
 
 
 class ResidualBlock(nn.Module):
@@ -42,6 +42,27 @@ def _flatten_moves(planes: torch.Tensor, aligned: bool) -> torch.Tensor:
     Without ``aligned`` in the old order, see NetworkConfig.aligned_moves."""
     planes = planes.flatten(2)
     return (planes.transpose(1, 2) if aligned else planes).flatten(1)
+
+
+class OwnView(nn.Module):
+    """Turns the board for Black (NetworkConfig.own_view): the ranks of the frames on the
+    way in, and those of the squares and moves on the way out."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("planes", torch.tensor(mirrored_planes()), persistent=False)
+
+    @staticmethod
+    def black(frames: torch.Tensor) -> torch.Tensor:
+        # the last channel of a Fog of War frame is the color plane, 1 for White
+        return (frames[:, -1, 0, 0] < 0.5).view(-1, 1, 1, 1)
+
+    @staticmethod
+    def board(x: torch.Tensor, black: torch.Tensor) -> torch.Tensor:
+        return torch.where(black, x.flip(2), x)
+
+    def moves(self, planes: torch.Tensor, black: torch.Tensor) -> torch.Tensor:
+        return torch.where(black, planes[:, self.planes].flip(2), planes)
 
 
 def _piece_head(channels: int, net: NetworkConfig) -> nn.Module | None:
@@ -83,19 +104,26 @@ class DeepNashNet(nn.Module):
         # move head: conv -> [B,73,8,8] -> 4672 logits, + scalar pass logit
         self.move_conv = nn.Conv2d(c, MOVE_PLANES // 64, 1)  # 73 planes
         self.aligned_moves = net.aligned_moves
+        self.own_view = OwnView() if net.own_view else None
         self.pass_fc = nn.Linear(c, 1)
         self.piece_head = _piece_head(c, net)
 
     def forward(self, x: torch.Tensor, pieces: bool = False):
         # pieces: also return the piece head's output (training only)
+        black = OwnView.black(x) if self.own_view else None
+        if self.own_view:
+            x = self.own_view.board(x, black)
         h = self.torso(self.stem(x))
         b = h.size(0)
 
         value = self.value_fc(self.value_conv(h).reshape(b, 64)).squeeze(-1)
 
-        sense_logits = self.sense_conv(h).reshape(b, 64)
-
-        move_planes = _flatten_moves(self.move_conv(h), self.aligned_moves)  # [B, 4672]
+        sense_logits, move_planes = self.sense_conv(h), self.move_conv(h)
+        if self.own_view:
+            sense_logits = self.own_view.board(sense_logits, black)
+            move_planes = self.own_view.moves(move_planes, black)
+        sense_logits = sense_logits.reshape(b, 64)
+        move_planes = _flatten_moves(move_planes, self.aligned_moves)  # [B, 4672]
         pooled = h.mean(dim=(2, 3))  # [B, C]
         pass_logit = self.pass_fc(pooled)  # [B, 1]
         move_logits = torch.cat([move_planes, pass_logit], dim=1)  # [B, 4673]
@@ -618,6 +646,7 @@ class TemporalNet(nn.Module):
         self.sense_conv = nn.Conv2d(c, 1, 1)
         self.move_conv = nn.Conv2d(c, MOVE_PLANES // 64, 1)  # 73 planes
         self.aligned_moves = net.aligned_moves
+        self.own_view = OwnView() if net.own_view else None
         self.pass_fc = nn.Linear(c, 1)
         self.piece_head = _piece_head(c, net)
 
@@ -625,6 +654,8 @@ class TemporalNet(nn.Module):
     def _encode(self, frames: torch.Tensor):
         # frames: [M, F, 8, 8] -> map [M, C, 8, 8] and token [M, D] (mean,
         # flatten) or tokens [M, 64, square_dim] (square, in a1..h8 order)
+        if self.own_view:
+            frames = self.own_view.board(frames, OwnView.black(frames))
         h = self.enc_blocks(self.stem(frames))
         if self.token == "mean":
             tok = self.token_proj(h.mean(dim=(2, 3)))
@@ -649,12 +680,17 @@ class TemporalNet(nn.Module):
         beta = beta.unsqueeze(-1).unsqueeze(-1)
         return spatial * (1 + gamma) + beta
 
-    def _heads(self, fused: torch.Tensor):
-        # fused: [M, C, 8, 8]
+    def _heads(self, fused: torch.Tensor, frames: torch.Tensor):
+        # fused: [M, C, 8, 8]; frames: the input [M, F, 8, 8], for its color plane
         m = fused.size(0)
         value = self.value_fc(self.value_conv(fused).reshape(m, 64)).squeeze(-1)
-        sense_logits = self.sense_conv(fused).reshape(m, 64)
-        move_planes = _flatten_moves(self.move_conv(fused), self.aligned_moves)  # [M, 4672]
+        sense_logits, move_planes = self.sense_conv(fused), self.move_conv(fused)
+        if self.own_view:
+            black = OwnView.black(frames)
+            sense_logits = self.own_view.board(sense_logits, black)
+            move_planes = self.own_view.moves(move_planes, black)
+        sense_logits = sense_logits.reshape(m, 64)
+        move_planes = _flatten_moves(move_planes, self.aligned_moves)  # [M, 4672]
         pass_logit = self.pass_fc(fused.mean(dim=(2, 3)))  # [M, 1]
         move_logits = torch.cat([move_planes, pass_logit], dim=1)  # [M, 4673]
         return value, sense_logits, move_logits
@@ -664,7 +700,8 @@ class TemporalNet(nn.Module):
         # pieces: also return the piece head's output (training only)
         # seq: [T, B, F, 8, 8]; mask (valid): [T, B] bool
         t, b = seq.shape[0], seq.shape[1]
-        spatial, tok = self._encode(seq.reshape(t * b, *seq.shape[2:]))
+        frames = seq.reshape(t * b, *seq.shape[2:])
+        spatial, tok = self._encode(frames)
         if self.square:
             # every square of every game is its own sequence for the mixer:
             # [T*B, 64, d] -> [T, B*64, d], and the mask follows its game
@@ -677,7 +714,7 @@ class TemporalNet(nn.Module):
             ctx = self.mixer.sequence(tok, mask)  # [T, B, D] (causal)
             spatial = spatial.view(t, b, self.c, 8, 8)
             fused = self._apply_film(spatial, ctx).reshape(t * b, self.c, 8, 8)
-        value, sense_logits, move_logits = self._heads(fused)
+        value, sense_logits, move_logits = self._heads(fused, frames)
         out = (
             value.view(t, b),
             sense_logits.view(t, b, -1),
@@ -699,7 +736,7 @@ class TemporalNet(nn.Module):
         spatial, tok = self._encode(frame)
         ctx, new_state = self._mix_step(tok, lambda x: self.mixer.step(x, state))
         fused = self._apply_film(spatial, ctx)  # [B, C, 8, 8]
-        value, sense_logits, move_logits = self._heads(fused)
+        value, sense_logits, move_logits = self._heads(fused, frame)
         return value, sense_logits, move_logits, new_state
 
     def step_batched(self, frames: torch.Tensor, states: list):
@@ -718,7 +755,7 @@ class TemporalNet(nn.Module):
             tok, lambda x: self.mixer.step_batched(x, states, self.rows)
         )
         fused = self._apply_film(spatial, ctx)  # [B, C, 8, 8]
-        value, sense_logits, move_logits = self._heads(fused)
+        value, sense_logits, move_logits = self._heads(fused, frames)
         return value, sense_logits, move_logits, new_states
 
 

@@ -83,6 +83,10 @@ class NetworkConfig:
     # unrelated square. Off by default because checkpoints without this field were trained
     # that way; new runs should switch it on.
     aligned_moves: bool = False
+    # Fog of War only: turn the board to the player's own side, so that both colours share
+    # what they learn (their pawns move the same way). Done inside the network: frames,
+    # moves and the replay buffer are unchanged. Needs aligned_moves.
+    own_view: bool = False
     # Fog of War only: a training-only head that predicts how many pieces of each type
     # both sides lose over the next rnad.piece_moves moves. The targets are counts from
     # the self-play games themselves, no piece values. Acting never uses it.
@@ -332,6 +336,9 @@ def apply_variant(cfg: Config) -> Config:
                          f"(expected one of: {', '.join(VARIANTS)})")
     cfg.encoding.frame_channels = VARIANTS[variant]
     check_network(cfg.network)
+    if cfg.network.own_view and (variant != "fow" or not cfg.network.aligned_moves):
+        raise ValueError("network.own_view needs encoding.variant 'fow' and "
+                         "network.aligned_moves")
     if cfg.network.piece_head:
         if variant != "fow":
             raise ValueError("network.piece_head is only built for encoding.variant 'fow'")

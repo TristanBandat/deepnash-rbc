@@ -74,6 +74,13 @@ def move_to_index(move: Optional[chess.Move]) -> int:
     return frm * PLANES_PER_SQUARE + plane
 
 
+def mirrored_planes() -> List[int]:
+    """For each of the 73 planes the plane of the same move with the ranks turned over."""
+    queen = [_QUEEN_DIRS.index((f, -r)) * 7 + d for f, r in _QUEEN_DIRS for d in range(7)]
+    knight = [56 + _KNIGHT_DELTAS.index((f, -r)) for f, r in _KNIGHT_DELTAS]
+    return queen + knight + list(range(64, PLANES_PER_SQUARE))  # underpromotions: by file
+
+
 def build_move_index(moves: List[chess.Move]) -> Dict[int, chess.Move]:
     """Index -> Move map for a single turn's candidate moves (collision-checked)."""
     out: Dict[int, chess.Move] = {}

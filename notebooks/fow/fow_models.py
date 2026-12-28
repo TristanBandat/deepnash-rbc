@@ -52,6 +52,8 @@ def describe(version: str) -> Model:
         name += " +openings" if cfg["train"].get("fow_opening_file") else " +random openings"
     if net.get("aligned_moves"):
         name += " +aligned"
+    if net.get("own_view"):
+        name += " +own view"
     if net.get("piece_head"):
         name += " +pieces"
     if rnad.get("neurd_center"):
