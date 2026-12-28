@@ -62,7 +62,7 @@ Those not described on another page. Each explains its options at the top of the
 | `scripts/bench_slstm.py` | Speed and accuracy of the ways to run sLSTM blocks on a GPU |
 | `scripts/bench_slstm_step.py` | Time of an xLSTM learner step by batch size |
 | `scripts/compare_slstm_patch.py` | Checks that our faster PyTorch sLSTM loop gives the same numbers as the original |
-| `scripts/resume_campaign.py` | Trains finished runs on to more steps. A [campaign](training.md#campaigns) with `resume` does the same |
+| `scripts/resume_campaign.py` | RBC: trains finished runs on to more steps, by default four sequence models to 240,000. A [campaign](training.md#campaigns) with `resume` is the general way |
 | `tools/clearml_eta.py` | When the queued ClearML runs will finish |
 | `tools/sync_server.sh` | Copies runs from the training computer without ClearML |
 | `tools/sweep_curve.py` | RBC: move quality of each checkpoint of a run |
