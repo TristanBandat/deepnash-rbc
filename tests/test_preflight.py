@@ -39,10 +39,13 @@ def test_strip_resume():
                          ids=lambda p: p.stem)
 def test_fow_sweeps_are_valid(path):
     runs, tournament = train_campaign.load_sweep(path)
-    # an extension takes everything but its overrides from the run it continues
-    cfgs = [config_from_args(train_campaign.set_args(r.overrides)) for r in runs if not r.resume]
+    # an extension or a fork takes everything but its overrides from the run it continues
+    cfgs = [config_from_args(train_campaign.set_args(r.overrides)) for r in runs
+            if not r.resume and not r.fork_from]
     assert {c.encoding.variant for c in cfgs} <= {"fow"}  # none if all are extensions
     assert len({r.name for r in runs}) == len(runs)
+    if tournament is None:  # short tests play no rating games
+        return
     T = train_campaign._tournament_mod()
     assert tournament["out"] == T.DEFAULT_OUT["fow"]
     assert set(tournament["baselines"]) <= set(T.VARIANT_BASELINES["fow"])
