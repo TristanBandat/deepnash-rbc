@@ -51,6 +51,24 @@ uv run --group notebooks marimo edit notebooks/rbc/tournament_elo.py
 TensorBoard. `metrics_explore.py` and `clean_legacy_metrics.py` in `rbc/` are for metrics files
 from before v0.3.0.
 
+## Smaller scripts
+
+Those not described on another page. Each explains its options at the top of the file.
+
+| Script | What it does |
+|---|---|
+| `scripts/clearml_teach.py` | Diagnosis: teaches a model a habit with labels and watches whether self-play keeps it |
+| `scripts/clearml_trace.py` | Diagnosis: measures what each learner step does to the scores of good moves |
+| `scripts/bench_slstm.py` | Speed and accuracy of the ways to run sLSTM blocks on a GPU |
+| `scripts/bench_slstm_step.py` | Time of an xLSTM learner step by batch size |
+| `scripts/compare_slstm_patch.py` | Checks that our faster PyTorch sLSTM loop gives the same numbers as the original |
+| `scripts/resume_campaign.py` | Trains finished runs on to more steps. A [campaign](training.md#campaigns) with `resume` does the same |
+| `tools/clearml_eta.py` | When the queued ClearML runs will finish |
+| `tools/sync_server.sh` | Copies runs from the training computer without ClearML |
+| `tools/sweep_curve.py` | RBC: move quality of each checkpoint of a run |
+| `tools/verify_color.py` | RBC: does a model play worse with Black? |
+| `tools/tournament_top20.py` | Tournament among the best players of an earlier one |
+
 ## This website
 
 It is made from `docs/` with [Zensical](https://zensical.org), and updates itself when
