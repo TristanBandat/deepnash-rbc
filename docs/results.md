@@ -1,6 +1,6 @@
 # Results
 
-All for RBC, as of [version 1.0.0](https://github.com/TristanBandat/deepnash-rbc/releases/tag/v1.0.0). [Fog of War](fog-of-war.md) has not been trained in full yet.
+All for RBC, as of [version 1.0.0](https://github.com/TristanBandat/deepnash-rbc/releases/tag/v1.0.0). [Fog of War](fog-of-war.md) is still being worked on and has no results here yet.
 
 ## Internal ladder
 

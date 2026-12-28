@@ -1,39 +1,73 @@
 # Fog of War
 
 The same agent can be trained on Fog of War chess, as played on Chess.com. This part
-is new: it has been tested from training to rating, but no full run has been done
-yet, so there are no results.
+is newer than the thesis and still being worked on. More than 60 models have been trained
+and rated, but none is recommended yet.
 
 ```sh
-uv run deepnash-train-async --variant fow --arch gru
+uv run deepnash-train-async --variant fow --arch gru --set network.aligned_moves=true
 uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow_resnet.json --dry-run
 uv run python tools/tournament.py --variant fow --dry-run
 uv run deepnash-stockfish-eval -c CHECKPOINT --mq-opponent attacker stockfish
 ```
 
-Two [campaigns](training.md#campaigns) are prepared:
+!!! warning "Switch on `network.aligned_moves`"
+
+    Up to v0.132 the network read nearly every move's score from an unrelated square.
+    `--set network.aligned_moves=true` corrects that. It is off by default only so that
+    older checkpoints keep playing as they were trained, and the results of the earlier
+    sweeps below were measured without it.
+
+## Sweeps
+
+The [campaigns](training.md#campaigns) so far, all in `sweeps/`:
+
+**Network and memory**
 
 | Sweep | Runs | Question |
 |---|---|---|
 | `sweep_fow_resnet.json` | 10 | Do the ResNet findings from RBC hold here? η 0.5 or 0.2; 8, 16 or 32 frames |
 | `sweep_fow_lstm.json` | 8 | LSTM and xLSTM, each with two learning rates |
 | `sweep_fow_bigger_mixer.json` | 10 | Does a bigger memory, or one per square, play better? LSTM and xLSTM (mLSTM only, mixed, sLSTM only) |
-| `sweep_fow_openings.json` | 3 | Does an xLSTM play better if half of its games start from [balanced openings](#training-from-balanced-openings)? |
+| `sweep_fow_token_replication.json` | 10 | More seeds for the most important runs of `sweep_fow_bigger_mixer.json` |
 | `sweep_fow_encoder_depth.json` | 6 | Does a deeper encoder play better? The model and openings of `sweep_fow_openings.json`, which has 4 residual blocks, with 8 or 16 |
 | `sweep_fow_larger_xlstm.json` | 3 | The model with 8 encoder blocks and a larger xLSTM (128 per square, 4 blocks) |
 | `sweep_fow_enc16_240k.json` | 1 | v0.108.0, a model with 16 encoder blocks, trained on from 120,000 to 240,000 steps |
+
+**Starting positions**
+
+| Sweep | Runs | Question |
+|---|---|---|
+| `sweep_fow_openings.json` | 3 | Does an xLSTM play better if half of its games start from [balanced openings](#training-from-balanced-openings)? |
+| `sweep_fow_random_openings.json` | 3 | Does an xLSTM learn as much without the balanced openings? The model with 8 encoder blocks from `sweep_fow_encoder_depth.json`, with up to 30 random moves in half of its games, and it also predicts which pieces are lost soon |
+
+**Learning rule**
+
+| Sweep | Runs | Question |
+|---|---|---|
 | `sweep_fow_piece_head.json` | 1 | Does a small ResNet (the settings of v0.66.0) learn more if it also predicts which pieces are lost soon? |
 | `sweep_fow_centred_scores.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if the outputs are centred before their limit (`rnad.neurd_center`)? |
+| `sweep_fow_batch128_timing.json` | 1 | Only a timing test for `sweep_fow_batch128.json` |
+| `sweep_fow_batch128.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more with 128 instead of 32 trajectories per learner step? |
+| `sweep_fow_batch128_160k.json` | 1 | v0.120.0, a run with 128 trajectories per learner step, trained on from 80,000 to 160,000 steps |
+| `sweep_fow_cclip.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if moves are judged more by the value estimate and less by the final result (`rnad.c_clip` 0.6)? |
+| `sweep_fow_learning_rule.json` | 10 | The same model with a looser score limit (`rnad.neurd_clip`), a lower `rnad.c_clip`, both, or a weaker value loss (`rnad.value_coef`), and a third seed |
+| `sweep_fow_low_lr.json` | 4 | v0.66.0 and v0.92.0 trained on for 20,000 steps, with a fifth of their learning rate and with the unchanged one. Short tests |
+
+**With the corrected move output**
+
+| Sweep | Runs | Question |
+|---|---|---|
 | `sweep_fow_aligned.json` | 3 | Do the xLSTM of v0.92.0 and the ResNet of v0.66.0 learn more if every move is scored at the square it starts from (`network.aligned_moves`)? |
 | `sweep_fow_q_critic.json` | 2 | Does the corrected xLSTM learn more if a second network scores every legal move (`rnad.q_critic`)? Short tests |
 | `sweep_fow_own_view.json` | 1 | Does the corrected xLSTM learn more if the board is turned to the player's own side (`network.own_view`)? |
 | `sweep_fow_aligned_design.json` | 5 | Which design of the corrected xLSTM learns most? One memory for the whole board, a deeper encoder, `rnad.c_clip` 0.3, a wider memory, or an LSTM |
-| `sweep_fow_batch128.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more with 128 instead of 32 trajectories per learner step? |
-| `sweep_fow_cclip.json` | 2 | Does a small ResNet (the settings of v0.66.0) learn more if moves are judged more by the value estimate and less by the final result (`rnad.c_clip` 0.6)? |
-| `sweep_fow_learning_rule.json` | 10 | The same model with a looser score limit (`rnad.neurd_clip`), a lower `rnad.c_clip`, both, or a weaker value loss (`rnad.value_coef`), and a third seed |
-| `sweep_fow_batch128_160k.json` | 1 | v0.120.0, a run with 128 trajectories per learner step, trained on from 80,000 to 160,000 steps |
+
+**Diagnosis only**
+
+| Sweep | Runs | Question |
+|---|---|---|
 | `sweep_fow_vs_attacker.json` | 1 | A diagnosis, not a self-play model: can v0.66.0 learn to beat `attacker` if it trains only against it (`train.fow_opponent`)? |
-| `sweep_fow_random_openings.json` | 3 | Does an xLSTM learn as much without the balanced openings? The model with 8 encoder blocks from `sweep_fow_encoder_depth.json`, with up to 30 random moves in half of its games, and it also predicts which pieces are lost soon |
 
 Checkpoints know which game they were trained on. The two games have separate
 ladders, and a checkpoint is refused on the wrong one.

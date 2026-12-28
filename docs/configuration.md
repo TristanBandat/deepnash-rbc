@@ -29,9 +29,11 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `square_readout_blocks` | 1 | Residual blocks over the squares' memories before they reach the board (`token` `square`) |
 | `aligned_moves` | false | Read a move's score at the square it starts from. **Switch it on for new runs.** Without it nearly every score is read from an unrelated square, which is how every model up to v0.132 was trained. It stays off by default so that those checkpoints keep working |
 | `own_view` | false | Fog of War: turn the board to the player's own side inside the network, so that both colours share what they learn. Needs `aligned_moves` |
+| `value_hidden` | 128 | Width of the hidden layer in the value output |
 | `piece_head` | false | Fog of War: also predict which pieces both sides lose soon. Only used in training. The targets are piece counts from the self-play games, without piece values. Logged as `piece_loss` (error) and `piece_explained` (0: no better than always guessing the average, 1: perfect) |
 | `xlstm_slstm_at` | `[1]` | Which xLSTM blocks are sLSTM; the rest are mLSTM |
 | `xlstm_slstm_backend` | `vanilla` | What runs sLSTM blocks on a GPU: `vanilla` (PyTorch, slow) or `cuda` (own kernels, much faster). Checkpoints work with both |
+| `xlstm_conv_kernel` | 4 | Decisions the small convolution inside the xLSTM blocks sees |
 | `xlstm_step` | `prefix` | How an xLSTM plays: `prefix` (replays the game) or `recurrent` (keeps its state) |
 
 ## `rnad`
@@ -48,6 +50,9 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `piece_coef` | 0.5 | Weight of that prediction in the loss (`piece_head`) |
 | `piece_moves` | 4 | How many of the player's own moves it looks ahead (`piece_head`) |
 | `rho_clip`, `c_clip` | 1, 1 | Limits for v-trace |
+| `value_coef` | 1 | Weight of the value loss |
+| `gamma` | 1 | Discount per decision; 1 is none |
+| `grad_clip` | 10 | Limit for the norm of the gradient |
 | `lr` | 5e-5 | Learning rate |
 | `lr_schedule` | `constant` | `constant`, `linear`, `cosine` or `wsd` (hold, then decay) |
 | `lr_warmup`, `lr_decay_start`, `lr_min` | 0 | Details of the schedule |
@@ -65,8 +70,10 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `actor_games` | 1 | Games per process. Also `--actor-games` |
 | `max_batch_frames` | 0 | Memory limit for sequence models; 0 is none |
 | `weight_broadcast_every` | 20 | Steps between new weights for the actors |
+| `length_bucket_pool` | 1 | Above 1, each batch holds games of similar length, which saves padding for sequence models |
 | `checkpoint_every` | 10,000 | Steps between checkpoints |
 | `eval_every` | 0 | Steps between test games; 0 is never |
+| `eval_games`, `eval_opponents` | 50, three bots | Test games against each opponent, and the opponents |
 | `fow_max_turns` | 300 | Fog of War: moves per player until a draw |
 | `fow_opening_share` | 0 | Fog of War: share of self-play games that begin with random moves. These moves are not trained on |
 | `fow_opening_moves` | 8 | Most random moves per player in such a game; the number is drawn from 1 to this |

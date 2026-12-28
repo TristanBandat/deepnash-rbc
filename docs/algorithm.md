@@ -27,7 +27,9 @@ The only reward is the result: `r_t = 0`, except `r_{T−1} = z`. Nothing is dis
 | Decisions per turn | 2 | 1 |
 | Code | `encoding/observation.py` | `fow/encoding.py` |
 
-The board is never turned around for Black. A plane tells the network its color.
+The board is not turned around for Black; a plane tells the network its color. With
+`own_view = true` (Fog of War) the network turns the frames itself for Black, and its move
+outputs back again.
 
 The ResNet's input is the last `history` frames stacked, `[history · planes, 8, 8]`,
 with empty frames before the start of the game. With 16 frames of RBC that is 304

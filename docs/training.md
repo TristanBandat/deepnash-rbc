@@ -5,7 +5,8 @@ uv run deepnash-train-async --history 16 --set rnad.eta=0.5
 ```
 
 This trains a ResNet on RBC for 80,000 steps with the settings of the strongest
-model so far. `--variant fow` trains on [Fog of War](fog-of-war.md) instead.
+model so far. For a new model, also add `--set network.aligned_moves=true`: it corrects
+[how moves are scored](configuration.md#network). `--variant fow` trains on [Fog of War](fog-of-war.md) instead.
 
 !!! warning "It pauses during working hours"
 
