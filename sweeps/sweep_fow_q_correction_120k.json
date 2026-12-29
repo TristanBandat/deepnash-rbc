@@ -1,0 +1,73 @@
+{
+  "_comment": "The second network together with the result of the played move (rnad.q_critic, rnad.q_correction 1) is far ahead after 40k steps: v0.134.2 scores 82 to 86 of 100 against v0.133.0, v0.134.0 and v0.134.1 at the same step, 42 against attacker, and 85.5 against its own 20k. How far does it go? v0.134.2 is trained on in place to 120k, a second seed checks it, and one run also turns the board to the player's own side (network.own_view). Controls: each other at the same step.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-critic-corrected-s0",
+      "resume": "v0.134.2",
+      "overrides": {
+        "train.total_iters": 120000
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-critic-corrected-s1",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 1,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true
+      }
+    }
+  ]
+}
