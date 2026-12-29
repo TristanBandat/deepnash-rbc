@@ -28,6 +28,7 @@ import multiprocessing as mp
 import random
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations
 from pathlib import Path
 
@@ -46,6 +47,7 @@ from deepnash_rbc.analysis import leaderboard as L  # noqa: E402
 SCRIPT = "scripts/clearml_all_openings.py"
 PART = "leaderboard_fow_all_part.jsonl"
 SUMMARY = "leaderboard_fow_all_summary.json"
+PAIRS = "leaderboard_fow_all_pairs.json"  # small enough for the notebook, unlike the games
 STEP = B.DEFAULTS["openings_per_pair"]  # openings per pairing and pass
 BLOCK = 400  # pairings between two looks at the queue
 
@@ -165,15 +167,34 @@ def status() -> None:
               f"{u.get('stopped', '')}")
 
 
+def pair_table(rows: list[dict]) -> list[dict]:
+    """Points and games of every run against every other one, from both sides."""
+    table: dict = {}
+    for r in rows:
+        white = {"white": 1.0, "draw": 0.5, "black": 0.0}[r["winner"]]
+        a, b = L.run_of(r["white"]), L.run_of(r["black"])
+        for run, rival, points in ((a, b, white), (b, a, 1 - white)):
+            entry = table.setdefault((run, rival), [0.0, 0])
+            entry[0] += points
+            entry[1] += 1
+    return [{"run": run, "rival": rival, "points": points, "games": games}
+            for (run, rival), (points, games) in sorted(table.items())]
+
+
 def collect(folder: Path) -> None:
     """Download the finished chunks and rate them together with the leaderboard's games."""
     parts = folder / "leaderboard_fow_all"
     parts.mkdir(exist_ok=True)
-    for t in chunks():
+
+    def fetch(t):
         art, out = t.artifacts.get(PART), parts / f"{t.id}.jsonl.gz"
         if art is not None and t.get_status() == "completed" and not out.exists():
-            local = Path(art.get_local_copy(raise_on_error=True))
-            out.write_bytes(local.read_bytes())
+            partial = out.with_suffix(".partial")
+            partial.write_bytes(Path(art.get_local_copy(raise_on_error=True)).read_bytes())
+            partial.replace(out)
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(fetch, chunks()))
     rows, seen = [], set()
 
     def add(lines):
@@ -194,6 +215,7 @@ def collect(folder: Path) -> None:
             add(f)
     selection = json.loads((folder / B.SUMMARY).read_text())["selection"]
     print(f"{base} games of the leaderboard and {len(rows) - base} more")
+    (folder / PAIRS).write_text(json.dumps(pair_table(rows)) + "\n")
     B.print_summary(B.write_summary(rows, selection, {"threshold": B.DEFAULTS["threshold"]},
                                     folder / SUMMARY))
 

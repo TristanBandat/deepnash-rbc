@@ -734,19 +734,32 @@ def _(mo):
 
     Points out of 100 games of the model on the **left** against the one **above**. Both
     are sorted from best to worst, so blue belongs above the diagonal. A lone blue cell
-    below it is an opponent the weaker model happens to suit.
+    below it is an opponent the weaker model happens to suit. From unfamiliar openings, runs
+    that also played the other 90 openings (`scripts/clearml_all_openings.py`) count with all
+    100; point at a cell for its number of games.
     """)
     return
 
 
 @app.cell
-def _(BLUE, BOTS, ORANGE, alt, board_pick, mo, model_score, pl, sides):
+def _(BLUE, BOTS, ORANGE, Path, alt, board_pick, folder_input, info, json, mo, model_score, pl, sides):
     _nets = model_score.filter(pl.col("board") == board_pick.value)["model"].to_list()
     _order = _nets + list(reversed(BOTS))
-    _c = (sides.filter(pl.col("board") == board_pick.value,
-                       pl.col("model") != pl.col("rival_model"))
+    _runs = (sides.filter(pl.col("board") == board_pick.value).group_by("run", "rival")
+             .agg(pl.col("points").sum(), pl.len().cast(pl.Int64).alias("games")))
+    _path = Path(folder_input.value) / "leaderboard_fow_all_pairs.json"
+    if board_pick.value == "openings" and _path.exists():
+        _all = pl.DataFrame(json.loads(_path.read_text())).filter(
+            pl.col("run").is_in(list(info)), pl.col("rival").is_in(list(info)))
+        _runs = pl.concat([_all, _runs.join(_all, on=["run", "rival"], how="anti")
+                           .select(_all.columns)])
+    _model_of = {r: i["model"] for r, i in info.items()}
+    _c = (_runs.with_columns(pl.col("run").replace_strict(_model_of).alias("model"),
+                             pl.col("rival").replace_strict(_model_of).alias("rival_model"))
+          .filter(pl.col("model") != pl.col("rival_model"))
           .group_by("model", "rival_model")
-          .agg((100 * pl.col("points").mean()).alias("score"), pl.len().alias("games")))
+          .agg((100 * pl.col("points").sum() / pl.col("games").sum()).alias("score"),
+               pl.col("games").sum()))
     _base = alt.Chart(_c).encode(
         x=alt.X("rival_model:N", sort=_order, title=None, axis=alt.Axis(
             orient="top", labelAngle=-50, labelLimit=220, ticks=False, domain=False)),
