@@ -1,0 +1,12 @@
+{
+  "_comment": "Does longer training still help the best recipe? v0.136.0 (seed 1) scored 60.4 [56.0, 64.9] of 100 at 120k steps against its own 80k, while v0.134.2 (seed 0) had levelled off (52.1). It is trained on in place to 240k steps. Controls: v0.136.0 and v0.134.2 at 120k.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-critic-corrected-s1-240k",
+      "resume": "v0.136.0",
+      "overrides": {
+        "train.total_iters": 240000
+      }
+    }
+  ]
+}
