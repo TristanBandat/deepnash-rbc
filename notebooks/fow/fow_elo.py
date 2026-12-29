@@ -6,10 +6,11 @@
 
 Rates every player in ``results/tournament_fow.jsonl`` together, so all runs are on
 the same, latest ladder, anchored at random = 0. Runs of the same model with different
-seeds are grouped: one large chart compares the models, one chart per group (such as
-xLSTM square) compares its variants, and one small chart per model shows its seeds. Clicking a graph opens a card with the model's seeds and config, "what
-if" leaves games out of the rating, a map shows who beats whom, and any local checkpoint
-can be played against. ``tools/clearml_pull.py`` fetches newer games.
+seeds are grouped: one large chart compares the models, one chart per picked group
+(such as xLSTM square) compares its variants, and one small chart per model with the
+corrected move output shows its seeds. Clicking a graph opens a card with the model's seeds
+and config, "what if" leaves games out of the rating, a map shows who beats whom, and any
+local checkpoint can be played against. ``tools/clearml_pull.py`` fetches newer games.
 
 Run:  uv run --group notebooks marimo edit notebooks/fow/fow_elo.py
 """
@@ -37,7 +38,7 @@ def _():
     import torch
     from elo_chart import EloChart
     from fow_board import FowBoard
-    from fow_models import BASELINES, describe
+    from fow_models import BASELINES, CORRECTED, describe
 
     from deepnash_rbc.analysis.elo import bradley_terry
     from deepnash_rbc.fow.opponents import make_fow_opponent
@@ -47,8 +48,8 @@ def _():
 
     ROOT = Path(__file__).resolve().parents[2]
     return (
-        BASELINES, Counter, EloChart, FowBoard, FowPlayer, FowSession, ROOT, SimpleNamespace, alt,
-        bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
+        BASELINES, CORRECTED, Counter, EloChart, FowBoard, FowPlayer, FowSession, ROOT,
+        SimpleNamespace, alt, bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
     )
 
 
@@ -704,28 +705,26 @@ def _(get_pair, mo, pl, results, sides):
 @app.cell
 def _(mo):
     mo.md("""
-    ## Every model on its own
+    ## Models by group
 
-    Sorted by how the board is turned into tokens for the mixer: mean, flatten or square.
-    The CNNs have no mixer.
+    Up to v0.132 the networks read nearly every move's score from the wrong square. Models
+    **after the fix** (*+aligned*) and **before the fix** are therefore apart. Pick the groups
+    to show; a group is a network and how the board is turned into tokens for its mixer
+    (mean, flatten or square, the CNNs have none).
 
-    Each group starts with a **large chart of its variants**: the thick line is the mean
-    over the seeds, the thin lines are the seeds. In the names, *enc8* means 8 encoder
-    blocks instead of 4, and *+openings* means that half of the training games started from
-    balanced openings. *batch*, *c_clip*, *neurd_clip* and *value* are training settings
-    that differ from the usual ones.
+    The **large chart** of a group compares its variants: the thick line is the mean over
+    the seeds, the thin lines are the seeds. After the fix, the plain model from before is
+    the first line, for comparison, and a **small chart** per model shows its seeds with their
+    ±1σ bands. The large point is the peak, the dashed lines are stockfish and attacker.
 
-    **Corrected** groups hold the models that read each move's score at the square the move
-    starts from (*+aligned*); all others read it from the wrong square. *+own view* turns the
+    In the names, *enc8* means 8 encoder blocks instead of 4, and *+openings* that half of
+    the training games started from balanced openings. *batch*, *c_clip*, *neurd_clip* and
+    *value* are training settings that differ from the usual ones. *+own view* turns the
     board for Black, *+critic* adds a second network that scores every legal move during
     training, and *+played result* corrects its scores with how the played move turned out.
-    These groups, and the CNNs' training settings, show the plain model first for comparison.
 
     The ladder itself only plays from the normal start, so it does not
     show how a model does from openings; `fow_leaderboard.py` does.
-
-    The **small charts** below it show one model each. One line per seed, with its ±1σ
-    band. The large point is the peak. The dashed lines are stockfish and attacker.
 
     **Click a graph** for the model's card, which opens beside it. A click on a
     point picks that checkpoint, a click anywhere else the model's best one.
@@ -734,7 +733,7 @@ def _(mo):
 
 
 @app.cell
-def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
+def _(CORRECTED, PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
     def small_graph(name):
         seeds = runs.filter(pl.col("model") == name).sort("seed", "order")
         best = seeds.sort("peak_elo", descending=True).row(0, named=True)
@@ -765,7 +764,10 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
         return clickable(spec, name)
 
     # Apart from the layout below, so that opening a card does not draw them again.
-    small_graphs = {name: small_graph(name) for name in models.sort("order")["model"]}
+    small_graphs = {
+        name: small_graph(name)
+        for name in models.filter(pl.col("group").str.ends_with(CORRECTED))["model"]
+    }
     return (small_graphs,)
 
 
@@ -806,8 +808,7 @@ def _(
         base = [b for b in [BASELINES.get(group)] if b in known]
         size = len(PALETTE) - len(base)
         parts = [base + names[i:i + size] for i in range(0, len(names), size)]
-        return [variants_graph(group, part, f"{group} {i}")
-                for i, part in enumerate(parts) if len(part) > 1]
+        return [variants_graph(group, part, f"{group} {i}") for i, part in enumerate(parts)]
 
     known = set(models["model"])
     variant_graphs = {
@@ -818,45 +819,67 @@ def _(
 
 
 @app.cell
-def _(beside, mo, models, small_graphs, variant_graphs):
-    def section(title, token, columns=3):
-        """Per group with this token: its variants in one graph, then one per model."""
-        here = models.filter(models["token"] == token).sort("order")
-        parts = [mo.md(f"### {title}" + ("" if here.height else "\n\nNo rated runs yet."))]
-        for (group,), part in here.group_by("group", maintain_order=True):
-            names = part["model"].to_list()
+def _(CORRECTED, full, mo):
+    # From the full ladder, so that "what if" does not reset the picks.
+    def group_picker(corrected, picked):
+        sizes = {}
+        for r in full.models.sort("order").iter_rows(named=True):
+            if r["group"].endswith(CORRECTED) == corrected:
+                sizes[r["group"]] = sizes.get(r["group"], 0) + 1
+        options = {f"{g}  ({n} model{'s' if n > 1 else ''})": g for g, n in sizes.items()}
+        return mo.ui.multiselect(options=options, value=list(options) if picked else [],
+                                 label="groups", full_width=True)
+
+    after_picker = group_picker(corrected=True, picked=True)
+    before_picker = group_picker(corrected=False, picked=False)
+    return after_picker, before_picker
+
+
+@app.cell
+def _(beside, mo, models, pl, small_graphs, variant_graphs):
+    def show_groups(groups, columns=3):
+        """Per group its variants in one graph, then one per model that has its own."""
+        parts = []
+        for group in groups:
+            if group not in variant_graphs:  # left out by "what if"
+                continue
             parts.append(mo.md(f"#### {group}"))
             for i, graph in enumerate(variant_graphs[group]):
                 parts.append(beside([graph], [f"{group} {i}"]))
+            names = [n for n in models.filter(pl.col("group") == group).sort("order")["model"]
+                     if n in small_graphs]
             for i in range(0, len(names), columns):
                 row = names[i:i + columns]
                 parts.append(beside([small_graphs[n] for n in row], row))
         return mo.vstack(parts)
 
-    return (section,)
+    return (show_groups,)
 
 
 @app.cell
-def _(section):
-    section("Mean", "mean")
+def _(after_picker, mo):
+    mo.vstack([
+        mo.md("### After the fix"),
+        after_picker if after_picker.options else mo.md("No rated models yet."),
+    ])
     return
 
 
 @app.cell
-def _(section):
-    section("Flatten", "flatten")
+def _(after_picker, show_groups):
+    show_groups(after_picker.value)
     return
 
 
 @app.cell
-def _(section):
-    section("Square", "square")
+def _(before_picker, mo):
+    mo.vstack([mo.md("### Before the fix"), before_picker])
     return
 
 
 @app.cell
-def _(section):
-    section("CNN (no mixer)", "none")
+def _(before_picker, show_groups):
+    show_groups(before_picker.value)
     return
 
 

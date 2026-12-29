@@ -16,11 +16,14 @@ class Model(NamedTuple):
     group: str  # network and token, e.g. "xLSTM square"; its models are variants
 
 
+# How the groups end whose models read each move's score at the right square.
+CORRECTED = ", corrected"
+
 # Groups that only make sense next to a model from another group: that model.
 BASELINES = {
     "CNN, training settings": "CNN H8 η0.5",
-    "CNN, corrected": "CNN H8 η0.5",
-    "xLSTM square, corrected": "xLSTM square 64",
+    "CNN" + CORRECTED: "CNN H8 η0.5",
+    "xLSTM square" + CORRECTED: "xLSTM square 64",
 }
 
 
@@ -87,7 +90,7 @@ def describe(version: str) -> Model:
     if cfg["train"].get("fork_source"):
         name += f" from {cfg['train']['fork_source'].split('@')[0]}"
     if net.get("aligned_moves"):
-        group += ", corrected"
+        group += CORRECTED
     elif arch == "resnet" and (settings or rnad.get("neurd_center")):
         group += ", training settings"
     return Model(name, cfg["train"]["seed"], token, group)
