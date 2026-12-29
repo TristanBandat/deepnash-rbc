@@ -66,6 +66,7 @@ import random as pyrandom
 import sys
 import time
 from collections import OrderedDict, defaultdict
+from collections.abc import Collection
 from itertools import combinations
 from pathlib import Path
 
@@ -261,6 +262,8 @@ def start_ladder_task(args, players: dict[str, str], n_games: int):
     tags += [f"model:{m.rstrip('/').rsplit('/', 1)[-1]}" for m in args.model or []]
     if args.vs_top is not None:
         tags.append(f"vs-top:{args.vs_top}")
+    if args.per_run is not None:
+        tags.append(f"per-run:{args.per_run}")
     if args.leaderboard_only:
         tags.append("leaderboard-only")
     task = tracking.init_task(f"{tracking.base_project()}/{args.variant}/ladder",
@@ -299,6 +302,23 @@ def read_rows(out: Path) -> list[dict]:
                  f"rendered leaderboard")
 
 
+def pairs_per_run(players: Collection[str], rows: list[dict], focus: set[str],
+                  k: int) -> list[tuple[str, str]]:
+    """The ``focus`` checkpoints against the bots and the ``k`` best checkpoints of
+    every other run, so that all runs meet. The top N of the whole field (--vs-top)
+    often come from one or two runs. A run does not play itself."""
+    elo = bradley_terry(rows, sorted(players))
+    runs = defaultdict(list)
+    for n in sorted(players, key=lambda n: (-elo[n], n)):
+        if n not in BASELINES:
+            runs[n.rsplit("_", 1)[0]].append(n)
+    bots = [n for n in players if n in BASELINES]
+    pairs = {tuple(sorted((a, b))) for a in focus
+             for b in [*bots, *(n for run, best in runs.items()
+                                if run != a.rsplit("_", 1)[0] for n in best[:k])]}
+    return sorted(pairs)
+
+
 def schedule(args, players: dict[str, str], rows: list[dict],
              focus: set[str], out: Path) -> list[tuple]:
     """The games still to play: (white, black, seconds), shuffled."""
@@ -312,7 +332,14 @@ def schedule(args, players: dict[str, str], rows: list[dict],
             opponents[r["black"]].add(r["white"])
 
     # which unordered pairs are eligible for scheduling
-    if args.vs_top is not None:
+    per_run = getattr(args, "per_run", None)
+    if per_run is not None:
+        if not focus:
+            sys.exit("--per-run needs --model")
+        pairs = pairs_per_run(players, rows, focus, per_run)
+        print(f"--per-run {per_run}: {len(focus)} --model player(s) vs the best "
+              f"{per_run} of every other run and the baselines, {len(pairs)} pairings")
+    elif args.vs_top is not None:
         baselines = {n for n in players if n in BASELINES}
         # Classify "new" players so a stopped run resumes to the same schedule.
         # A new checkpoint only ever plays anchors (top-N + baselines) or other
@@ -419,6 +446,9 @@ def main():
                     help="only schedule players with no games yet in --out "
                          "against the top-N established players (by Elo from "
                          "--out); skip established-vs-established pairs")
+    ap.add_argument("--per-run", type=int, default=None, metavar="N",
+                    help="with --model: play the bots and the N best checkpoints of "
+                         "every other run, instead of the whole field")
     ap.add_argument("--dry-run", action="store_true",
                     help="print how many games would be played, then exit")
     ap.add_argument("--leaderboard-only", action="store_true",

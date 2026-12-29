@@ -9,6 +9,7 @@ rating for each. `random` is fixed at 0.
 uv run python tools/tournament.py --model v0.14.0 --dry-run    # how many games?
 uv run python tools/tournament.py --model v0.14.0 --workers 8  # one run against all
 uv run python tools/tournament.py --model v0.14.0 --vs-top 20  # against the best 20
+uv run python tools/tournament.py --model v0.14.0 --per-run 2  # against the best 2 of every run
 uv run python tools/tournament.py --leaderboard-only
 ```
 

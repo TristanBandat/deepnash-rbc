@@ -3,9 +3,10 @@
 
     uv run --extra clearml python scripts/clearml_ladder.py --variant fow --model v0.77.0 --queue cpu
     uv run --extra clearml python scripts/clearml_ladder.py --variant fow --model v0.77.0 --vs-top 20 --queue cpu
+    uv run --extra clearml python scripts/clearml_ladder.py --variant fow --model v0.77.0 --per-run 2 --queue cpu
 
 The task's ``ladder/*`` parameters mirror tools/tournament.py (variant, model,
-vs_top, baselines, pair_games, workers, threshold, greedy, seconds) plus
+vs_top, per_run, baselines, pair_games, workers, threshold, greedy, seconds) plus
 ``keep_top``: after the games, all but the best ``keep_top`` checkpoints of the
 ``model`` runs are deleted from the server (gauntlets queued by
 scripts/clearml_run.py set it from the manifest's tournament section).
@@ -52,11 +53,12 @@ SCRIPT = "scripts/clearml_ladder.py"
 
 def ladder_params(variant: str, models: list[str], vs_top, baselines, pair_games: int,
                   workers: int, threshold: float, greedy: bool, seconds: float,
-                  keep_top: int, queue: str) -> dict:
+                  keep_top: int, queue: str, per_run=None) -> dict:
     return {"ladder": Q.str_params({
         "variant": variant,
         "model": ",".join(m if m.startswith("v") else f"v{m}" for m in models),
         "vs_top": "" if vs_top is None else vs_top,
+        "per_run": "" if per_run is None else per_run,
         "baselines": ",".join(baselines or T.DEFAULT_BASELINES[variant]),
         "pair_games": pair_games, "workers": workers, "threshold": threshold,
         "greedy": greedy, "seconds": seconds, "keep_top": keep_top,
@@ -68,12 +70,14 @@ def enqueue_gauntlet(version: str, variant: str, tcfg: dict, queue: str,
                      source: dict, parent: str | None = None) -> str:
     """The gauntlet train_campaign.py plays after a run, as a queued task: the
     run's checkpoints vs the baselines and the top ``incumbents`` (default 5),
-    then pruned to ``keep_top``."""
+    then pruned to ``keep_top``. In Fog of War they play the best two checkpoints
+    of every other run instead (``per_run``), so that all runs meet."""
+    per_run = tcfg.get("per_run", 2 if variant == "fow" else None)
     params = ladder_params(
         variant, [version], int(tcfg.get("incumbents", 5)),
         tcfg.get("baselines"), int(tcfg.get("pair_games", 8)),
         int(tcfg.get("workers", 8)), float(tcfg.get("threshold", 0.05)),
-        False, 900.0, int(tcfg.get("keep_top") or 0), queue)
+        False, 900.0, int(tcfg.get("keep_top") or 0), queue, per_run)
     return Q.create_and_enqueue(
         store.ladder_project(variant), f"gauntlet v{version}", SCRIPT, params,
         queue, source, "testing", ["gauntlet", f"model:v{version}", "queued"],
@@ -86,9 +90,10 @@ def execute(task) -> None:
     variant = p.get("variant") or "rbc"
     models = [m.strip() for m in (p.get("model") or "").split(",") if m.strip()]
     vs_top = int(p["vs_top"]) if str(p.get("vs_top", "")).strip() else None
+    per_run = int(p["per_run"]) if str(p.get("per_run", "")).strip() else None
     keep_top = int(p.get("keep_top") or 0)
     args = argparse.Namespace(
-        variant=variant, model=models or None, vs_top=vs_top,
+        variant=variant, model=models or None, vs_top=vs_top, per_run=per_run,
         pair_games=int(p.get("pair_games") or 8), workers=int(p.get("workers") or 8),
         threshold=float(p.get("threshold") or 0.05), greedy=Q.truthy(p.get("greedy")),
         seconds=float(p.get("seconds") or 900), device=None, net_cache=8,
@@ -167,6 +172,8 @@ def main() -> None:
     ap.add_argument("--variant", choices=tuple(T.VARIANT_BASELINES), default="rbc")
     ap.add_argument("--model", action="append", default=[], metavar="VERSION")
     ap.add_argument("--vs-top", type=int, default=None)
+    ap.add_argument("--per-run", type=int, default=None,
+                    help="with --model: play the N best checkpoints of every other run")
     ap.add_argument("--baselines", nargs="*", default=None)
     ap.add_argument("--pair-games", type=int, default=8)
     ap.add_argument("--workers", type=int, default=8)
@@ -192,7 +199,7 @@ def main() -> None:
         return
     params = ladder_params(args.variant, args.model, args.vs_top, args.baselines,
                            args.pair_games, args.workers, args.threshold,
-                           args.greedy, args.seconds, args.keep_top, args.queue)
+                           args.greedy, args.seconds, args.keep_top, args.queue, args.per_run)
     tags = [f"variant:{args.variant}", "queued", *tracking.env_tags()]
     tags += [f"model:{m}" for m in params["ladder"]["model"].split(",") if m]
     name = "ladder " + args.variant + (" " + " ".join(args.model) if args.model else "")
