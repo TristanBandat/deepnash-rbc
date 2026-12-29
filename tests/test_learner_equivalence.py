@@ -23,6 +23,7 @@ from deepnash_rbc.config import (
     TrainConfig,
 )
 from deepnash_rbc.network import DeepNashNet
+from deepnash_rbc.replay import Trajectory
 from deepnash_rbc.rnad.trainer import RNaDLearner
 from deepnash_rbc.selfplay import collect
 
@@ -85,3 +86,25 @@ def test_fast_matches_legacy_all_actions_neurd():
 
 def test_fast_matches_legacy_single_sample_neurd():
     _assert_equivalent(full_action=False)
+
+
+def test_batched_vtrace_is_the_one_of_every_trajectory():
+    """In double precision, for games of different length and ratios from tiny to huge."""
+    cfg = Config(encoding=EncodingConfig(history=1), network=NetworkConfig(channels=8, blocks=1),
+                 train=TrainConfig(device="cpu"))
+    torch.manual_seed(0)
+    lengths = [1, 90, 7, 33]
+    trajs = [Trajectory(z=z) for z in (1.0, -1.0, 0.0, 1.0)]
+    n = sum(lengths)
+    value, logp, logp_reg, behavior = (torch.randn(n, dtype=torch.float64) * k
+                                       for k in (0.5, 4.0, 4.0, 4.0))
+    for gamma, c_clip in ((1.0, 1.0), (0.97, 0.3), (1.0, 0.0), (0.9, 1.5)):
+        cfg.rnad = RNaDConfig(eta=0.5, gamma=gamma, c_clip=c_clip, rho_clip=1.0)
+        learner = RNaDLearner(cfg, DeepNashNet(cfg.encoding, cfg.network), torch.device("cpu"))
+        torch.set_default_dtype(torch.float64)
+        try:
+            args = trajs, lengths, value, logp, logp_reg, behavior
+            for a, b in zip(learner._vtrace_fast(*args), learner._vtrace_legacy(*args)):
+                torch.testing.assert_close(a, b, rtol=1e-9, atol=1e-9)
+        finally:
+            torch.set_default_dtype(torch.float32)

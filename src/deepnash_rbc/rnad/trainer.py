@@ -17,19 +17,16 @@ Two learner code paths share that structure:
 
   * ``fast=True`` (default) additionally vectorizes the two remaining per-step
     Python bottlenecks -- the legal-mask fill (scatter, not a per-row loop) and
-    the v-trace recurrence (one [Tmax, B] padded recurrence, not a Python loop
-    per trajectory with many tiny kernel launches). It is **bit-identical** to
-    the legacy path: same ops per element, same reduction order; it only removes
-    host overhead so the GPU stops idling. (The fused single-sync readback of the
-    logged scalars used to live here too; both paths share it now, so the A/B
-    measures only the vectorization.)
+    the v-trace recurrence (one matrix product per batch, not a Python loop per
+    trajectory with many tiny kernel launches). The result is that of the legacy
+    path up to rounding; it only removes host overhead so the GPU stops idling.
 
   * ``fast=False`` is the original per-trajectory implementation, kept so
     ``deepnash-bench --compare`` can A/B the two on the real training loop.
 
-``compile_net`` / ``amp`` (bf16) are separate opt-in toggles that *do* change
-numerics (kernel fusion / reduced precision) and so are excluded from the
-bit-identical guarantee -- benchmark them on the GPU before trusting them.
+``compile_net`` / ``amp`` (bf16) are separate toggles that change numerics by more
+than that (kernel fusion / reduced precision) -- benchmark them on the GPU before
+trusting them.
 """
 
 from __future__ import annotations
@@ -588,7 +585,7 @@ class RNaDLearner:
         taken_logit = torch.empty(N, device=self.device) if want_extra else None
         ent_terms: List[torch.Tensor] = []
         head_data: list = []
-        for h in (0, 1):                                           # fixed order: entropy parity
+        for h in (0, 1):                                           # fixed order, as in _grouped
             if h not in head_sel:
                 continue
             sel, mask, acts, _H = head_sel[h]
@@ -609,10 +606,10 @@ class RNaDLearner:
         return logp, taken_logit, entropy, head_data
 
     def _vtrace_fast(self, trajectories, lengths, value, logp, logp_reg, behavior_logp):
-        """Batched v-trace: pad the per-trajectory sequences into [Tmax, B] and run
-        the recurrence once over time, vectorized across trajectories. Padding
-        columns carry rho=c=delta=0 so they contribute nothing -- giving the exact
-        same per-element result as the legacy per-trajectory loop."""
+        """Batched v-trace: the per-trajectory sequences padded into [Tmax, B], and the
+        sum over later steps (see vtrace.py) as one matrix product instead of a loop.
+        delta_s counts at step t with the product of gamma * c_i over the steps from t to
+        s, which is a difference of running sums of logarithms. Padding has delta 0."""
         device = self.device
         B = len(trajectories)
         Tmax = max(lengths)
@@ -652,13 +649,12 @@ class RNaDLearner:
 
         rewards_p = torch.zeros((Tmax, B), device=device)
         z = self._put(np.array([t.z for t in trajectories], dtype=np.float32))
-        rewards_p[last_idx, arangeB] = z
+        rewards_p[last_idx, arangeB] = z.to(rewards_p.dtype)
 
         r_t = rewards_p - eta * (logp_p - logpreg_p)               # transform_rewards
         ratios = torch.exp(logp_p - behav_p)
         zero = torch.zeros((Tmax, B), device=device)
         rho = torch.where(valid, torch.clamp(ratios, max=rho_clip), zero)
-        c = torch.where(valid, torch.clamp(ratios, max=c_clip), zero)
 
         # V_{t+1}: shift up within column; 0 at last-valid (bootstrap) and padding
         v_next = torch.zeros((Tmax, B), device=device)
@@ -666,12 +662,11 @@ class RNaDLearner:
         v_next = torch.where(is_last | ~valid, zero, v_next)
         deltas = torch.where(valid, rho * (r_t + gamma * v_next - values_p), zero)
 
-        vs_minus_v = torch.zeros((Tmax, B), device=device)
-        acc = torch.zeros(B, device=device)
-        for t in range(Tmax - 1, -1, -1):
-            acc = deltas[t] + gamma * c[t] * acc
-            vs_minus_v[t] = acc
-        vs_p = values_p + vs_minus_v
+        log_gamma, log_clip = (math.log(max(x, 1e-30)) for x in (gamma, c_clip))
+        log_c = torch.where(valid, (logp_p - behav_p).clamp(max=log_clip) + log_gamma, zero)
+        before = (log_c.cumsum(0) - log_c).T                       # [B, T], steps before t
+        weight = torch.exp(before.unsqueeze(1) - before.unsqueeze(2)).triu()   # [B, t, s]
+        vs_p = values_p + (weight @ deltas.T.unsqueeze(2)).squeeze(2).T
 
         vs_next = torch.zeros((Tmax, B), device=device)
         vs_next[:-1] = vs_p[1:]

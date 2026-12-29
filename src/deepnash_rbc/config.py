@@ -149,12 +149,12 @@ class RNaDConfig:
     lr_min: float = 0.0  # floor the decay lands on at train.total_iters
     # --- learner performance (model-neutral unless noted) ---
     # fast_learner: vectorized learner step (batched v-trace, scatter-built legal
-    # masks, fused scalar readback). Bit-identical math to the legacy path -- it
-    # only removes Python/per-trajectory overhead so the GPU stops idling. The
+    # masks). The legacy path's result up to rounding, without its Python and
+    # per-trajectory overhead, so that the GPU stops idling. The
     # legacy path is kept for A/B benchmarking (deepnash-bench --compare).
     fast_learner: bool = True
     # compile_net / amp DO touch numerics (kernel fusion / bf16), so they are
-    # opt-in and excluded from the bit-identical guarantee -- A/B them on the GPU.
+    # not covered by that -- A/B them on the GPU.
     compile_net: bool = False  # torch.compile the forward (eager state_dict kept)
     amp: bool = True  # bf16 autocast on the forward (L40S-friendly)
 
