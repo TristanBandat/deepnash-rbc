@@ -306,7 +306,11 @@ def _(CNN, mo, model_score, pl):
     *CNN: H is how many past boards it sees, η how strongly training is held back.
     LSTM / xLSTM: token type and size (width x layers). enc8 and enc16: 8 or 16 encoder
     blocks instead of 4. +openings: half of the training games started from balanced
-    openings. The types differ in more than the
+    openings. batch, c_clip, neurd_clip, value: training settings that differ from the usual
+    ones. +aligned: reads each move's score at the square the move starts from, all others
+    read it from the wrong square. +own view: the board is turned for Black. +critic: a
+    second network scores every legal move during training; +played result: corrected by how
+    the played move turned out. The types differ in more than the
     network: the CNNs see 8 to 32 past boards and trained for 80k steps, the others see
     one board and mostly trained for 120k. So this shows which **recipe** wins, not why.*
     """)

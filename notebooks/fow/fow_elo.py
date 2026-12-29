@@ -37,7 +37,7 @@ def _():
     import torch
     from elo_chart import EloChart
     from fow_board import FowBoard
-    from fow_models import describe
+    from fow_models import BASELINES, describe
 
     from deepnash_rbc.analysis.elo import bradley_terry
     from deepnash_rbc.fow.opponents import make_fow_opponent
@@ -47,7 +47,7 @@ def _():
 
     ROOT = Path(__file__).resolve().parents[2]
     return (
-        Counter, EloChart, FowBoard, FowPlayer, FowSession, ROOT, SimpleNamespace, alt,
+        BASELINES, Counter, EloChart, FowBoard, FowPlayer, FowSession, ROOT, SimpleNamespace, alt,
         bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
     )
 
@@ -712,7 +712,16 @@ def _(mo):
     Each group starts with a **large chart of its variants**: the thick line is the mean
     over the seeds, the thin lines are the seeds. In the names, *enc8* means 8 encoder
     blocks instead of 4, and *+openings* means that half of the training games started from
-    balanced openings. The ladder itself only plays from the normal start, so it does not
+    balanced openings. *batch*, *c_clip*, *neurd_clip* and *value* are training settings
+    that differ from the usual ones.
+
+    **Corrected** groups hold the models that read each move's score at the square the move
+    starts from (*+aligned*); all others read it from the wrong square. *+own view* turns the
+    board for Black, *+critic* adds a second network that scores every legal move during
+    training, and *+played result* corrects its scores with how the played move turned out.
+    These groups, and the CNNs' training settings, show the plain model first for comparison.
+
+    The ladder itself only plays from the normal start, so it does not
     show how a model does from openings; `fow_leaderboard.py` does.
 
     The **small charts** below it show one model each. One line per seed, with its ±1σ
@@ -761,8 +770,10 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
 
 
 @app.cell
-def _(PALETTE, baselines, clickable, ladder, mean_curves, models, pl, tip, xmax, ylim):
-    def variants_graph(group, names):
+def _(
+    BASELINES, PALETTE, baselines, clickable, ladder, mean_curves, models, pl, tip, xmax, ylim,
+):
+    def variants_graph(group, names, place):
         """All models of a group in one chart, one colour each, oldest first."""
         seeds, means, dots, legend = [], [], [], []
         for name, color in zip(names, PALETTE):
@@ -787,13 +798,21 @@ def _(PALETTE, baselines, clickable, ladder, mean_curves, models, pl, tip, xmax,
             "highlight": True,
             "refs": [{"y": elo, "label": f"{b} {elo:.0f}"} for b, elo in baselines.items()],
             "lines": seeds + [m for m in means if m["points"]], "dots": dots, "legend": legend,
-        }, group)
+        }, place)
 
-    # Only groups with something to compare; the palette has 8 colours.
+    def charts(group, names):
+        """The group's variants, in more than one chart if the palette's 8 colours are not
+        enough. A group with a model to measure against has it first in every chart."""
+        base = [b for b in [BASELINES.get(group)] if b in known]
+        size = len(PALETTE) - len(base)
+        parts = [base + names[i:i + size] for i in range(0, len(names), size)]
+        return [variants_graph(group, part, f"{group} {i}")
+                for i, part in enumerate(parts) if len(part) > 1]
+
+    known = set(models["model"])
     variant_graphs = {
-        g: variants_graph(g, names)
+        g: charts(g, part["model"].to_list())
         for (g,), part in models.sort("order").group_by("group", maintain_order=True)
-        if 2 <= len(names := part["model"].to_list()) <= len(PALETTE)
     }
     return (variant_graphs,)
 
@@ -807,8 +826,8 @@ def _(beside, mo, models, small_graphs, variant_graphs):
         for (group,), part in here.group_by("group", maintain_order=True):
             names = part["model"].to_list()
             parts.append(mo.md(f"#### {group}"))
-            if group in variant_graphs:
-                parts.append(beside([variant_graphs[group]], [group]))
+            for i, graph in enumerate(variant_graphs[group]):
+                parts.append(beside([graph], [f"{group} {i}"]))
             for i in range(0, len(names), columns):
                 row = names[i:i + columns]
                 parts.append(beside([small_graphs[n] for n in row], row))

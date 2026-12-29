@@ -1,0 +1,60 @@
+"""The notebooks' names for the Fog of War runs."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "notebooks" / "fow"))
+
+import fow_models  # noqa: E402
+
+BASE = {
+    "encoding": {"history": 1},
+    "network": {"arch": "xlstm", "token": "square", "square_dim": 64, "mixer_layers": 2},
+    "rnad": {"eta": 0.5, "lr": 1e-4},
+    "train": {"seed": 0},
+}
+
+
+@pytest.fixture
+def name_of(tmp_path, monkeypatch):
+    monkeypatch.setattr(fow_models, "ROOT", tmp_path)
+
+    def name_of(**changes):
+        cfg = json.loads(json.dumps(BASE))
+        for key, value in changes.items():
+            section, field = key.split("__")
+            cfg[section][field] = value
+        path = tmp_path / "checkpoints" / "v0" / "config.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cfg))
+        return fow_models.describe("v0")
+
+    return name_of
+
+
+@pytest.mark.parametrize("change", [
+    {"network__aligned_moves": True}, {"network__own_view": True},
+    {"network__enc_blocks": 8}, {"network__square_dim": 128}, {"network__token": "flatten",
+                                                               "network__mixer_dim": 256},
+    {"rnad__lr": 2e-5}, {"rnad__c_clip": 0.3}, {"rnad__neurd_clip": 5.0},
+    {"rnad__value_coef": 0.25}, {"rnad__q_critic": True}, {"train__batch_trajectories": 128},
+    {"train__fork_source": "v0.92.0@120000"},
+])
+def test_a_run_with_another_setting_has_another_name(name_of, change):
+    assert name_of(**change).name != name_of().name
+
+
+def test_only_the_seed_is_left_out_of_the_name(name_of):
+    assert name_of(train__seed=1).name == name_of().name
+
+
+def test_the_played_result_sets_critic_runs_apart(name_of):
+    plain = name_of(network__aligned_moves=True, rnad__q_critic=True)
+    played = name_of(network__aligned_moves=True, rnad__q_critic=True, rnad__q_correction=1.0)
+    assert plain.name != played.name
+    assert plain.group == played.group == "xLSTM square, corrected"
+    assert fow_models.BASELINES[played.group] == name_of().name

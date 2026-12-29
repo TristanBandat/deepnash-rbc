@@ -16,11 +16,21 @@ class Model(NamedTuple):
     group: str  # network and token, e.g. "xLSTM square"; its models are variants
 
 
+# Groups that only make sense next to a model from another group: that model.
+BASELINES = {
+    "CNN, training settings": "CNN H8 η0.5",
+    "CNN, corrected": "CNN H8 η0.5",
+    "xLSTM square, corrected": "xLSTM square 64",
+}
+
+
 def describe(version: str) -> Model:
     """What a run is, from its config. The name has everything that sets it apart from
     other runs but the seed, e.g. ``xLSTM square 64 enc8 +openings``, so runs with the
     same name are seeds of one model. 4 encoder blocks, 2 mixer layers with square
-    tokens, learning rate 1e-4, no openings and no piece head are not mentioned."""
+    tokens, learning rate 1e-4 (CNN: 5e-5) and every option at its default are not
+    mentioned. Runs with the corrected move output, and CNNs that differ only in how they
+    are trained, are groups of their own."""
     path = ROOT / "checkpoints" / version / "config.json"
     if not path.exists():
         return Model(f"{version} (no config)", None, "none", "no config")
@@ -31,6 +41,7 @@ def describe(version: str) -> Model:
     if arch == "resnet":
         group = "CNN"
         name = f"CNN H{cfg['encoding']['history']} η{rnad['eta']:g}"
+        usual_lr = 5e-5
     else:
         layers = net["mixer_layers"]
         if arch == "xlstm":
@@ -46,8 +57,17 @@ def describe(version: str) -> Model:
         name = f"{group} {size}"
         if net.get("enc_blocks", 4) != 4:
             name += f" enc{net['enc_blocks']}"
-        if rnad["lr"] != 1e-4:
-            name += f" lr{rnad['lr']:.0e}".replace("e-0", "e-")
+        usual_lr = 1e-4
+    if rnad["lr"] != usual_lr:
+        name += f" lr{rnad['lr']:.0e}".replace("e-0", "e-")
+    settings = "".join(
+        f" {label}{value:g}" for label, value, usual in (
+            ("batch", cfg["train"].get("batch_trajectories", 32), 32),
+            ("c_clip", rnad.get("c_clip", 1.0), 1.0),
+            ("neurd_clip", rnad.get("neurd_clip", 2.5), 2.5),
+            ("value", rnad.get("value_coef", 1.0), 1.0),
+        ) if value != usual)
+    name += settings
     if cfg["train"].get("fow_opening_share"):
         name += " +openings" if cfg["train"].get("fow_opening_file") else " +random openings"
     if net.get("aligned_moves"):
@@ -60,6 +80,14 @@ def describe(version: str) -> Model:
         name += " +centred"
     if rnad.get("q_critic"):
         name += " +critic"
+        if rnad.get("q_correction"):
+            name += " +played result"
     if cfg["train"].get("fow_opponent"):
         name += f" vs {cfg['train']['fow_opponent']}"
+    if cfg["train"].get("fork_source"):
+        name += f" from {cfg['train']['fork_source'].split('@')[0]}"
+    if net.get("aligned_moves"):
+        group += ", corrected"
+    elif arch == "resnet" and (settings or rnad.get("neurd_center")):
+        group += ", training settings"
     return Model(name, cfg["train"]["seed"], token, group)
