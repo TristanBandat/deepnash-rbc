@@ -56,5 +56,10 @@ def test_the_played_result_sets_critic_runs_apart(name_of):
     plain = name_of(network__aligned_moves=True, rnad__q_critic=True)
     played = name_of(network__aligned_moves=True, rnad__q_critic=True, rnad__q_correction=1.0)
     assert plain.name != played.name
-    assert plain.group == played.group == "xLSTM square, corrected"
-    assert name_of().group == "xLSTM square"
+    assert plain.group == played.group == "xLSTM square"
+
+
+def test_the_fix_shows_in_a_field_and_not_in_the_group(name_of):
+    before, after = name_of(), name_of(network__aligned_moves=True)
+    assert (before.fixed, after.fixed) == (False, True)
+    assert before.group == after.group == "xLSTM square"

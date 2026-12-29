@@ -14,10 +14,8 @@ class Model(NamedTuple):
     seed: int | None
     token: str  # "none" for a CNN, which has no mixer
     group: str  # network and token, e.g. "xLSTM square"; its models are variants
+    fixed: bool = False  # reads each move's score at the right square
 
-
-# How the groups end whose models read each move's score at the right square.
-CORRECTED = ", corrected"
 
 # Groups that only make sense next to a model from another group: that model.
 BASELINES = {
@@ -34,8 +32,8 @@ def describe(version: str) -> Model:
     other runs but the seed, e.g. ``xLSTM square 64 enc8 +openings``, so runs with the
     same name are seeds of one model. 4 encoder blocks, 2 mixer layers with square
     tokens, learning rate 1e-4 (CNN: 5e-5) and every option at its default are not
-    mentioned. Runs with the corrected move output, and CNNs that differ only in how they
-    are trained, are groups of their own."""
+    mentioned. CNNs from before the fix of the move output that differ only in how they are
+    trained are a group of their own."""
     path = ROOT / "checkpoints" / version / "config.json"
     if not path.exists():
         return Model(f"{version} (no config)", None, "none", "no config")
@@ -91,8 +89,7 @@ def describe(version: str) -> Model:
         name += f" vs {cfg['train']['fow_opponent']}"
     if cfg["train"].get("fork_source"):
         name += f" from {cfg['train']['fork_source'].split('@')[0]}"
-    if net.get("aligned_moves"):
-        group += CORRECTED
-    elif arch == "resnet" and (settings or rnad.get("neurd_center")):
+    fixed = bool(net.get("aligned_moves"))
+    if not fixed and arch == "resnet" and (settings or rnad.get("neurd_center")):
         group += ", training settings"
-    return Model(name, cfg["train"]["seed"], token, group)
+    return Model(name, cfg["train"]["seed"], token, group, fixed)

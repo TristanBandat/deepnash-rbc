@@ -38,7 +38,7 @@ def _():
     import torch
     from elo_chart import EloChart
     from fow_board import FowBoard
-    from fow_models import ARCHIVE, BASELINES, CORRECTED, describe
+    from fow_models import ARCHIVE, BASELINES, describe
 
     from deepnash_rbc.analysis.elo import bradley_terry
     from deepnash_rbc.fow.opponents import make_fow_opponent
@@ -48,7 +48,7 @@ def _():
 
     ROOT = Path(__file__).resolve().parents[2]
     return (
-        ARCHIVE, BASELINES, CORRECTED, Counter, EloChart, FowBoard, FowPlayer, FowSession, Path,
+        ARCHIVE, BASELINES, Counter, EloChart, FowBoard, FowPlayer, FowSession, Path,
         ROOT, SimpleNamespace, alt, bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
     )
 
@@ -103,13 +103,13 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
                 })
         names = {v: describe(v) for v in {r["version"] for r in rows}}
         for r in rows:
-            r["model"], r["seed"], r["token"], r["group"] = names[r["version"]]
+            r["model"], r["seed"], r["token"], r["group"], r["fixed"] = names[r["version"]]
         ladder = pl.DataFrame(rows, infer_schema_length=None).sort("order", "step")
         runs = (
             ladder.sort("elo", descending=True)
             .group_by("version", maintain_order=True)
             .agg(
-                pl.col("model", "group", "token", "seed").first(),
+                pl.col("model", "group", "token", "fixed", "seed").first(),
                 pl.col("elo").first().round().cast(pl.Int64).alias("peak_elo"),
                 pl.col("step").first().alias("peak_step"),
                 pl.col("step").max().alias("last_step"),
@@ -122,7 +122,7 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
             runs.sort("order")
             .group_by("model", maintain_order=True)
             .agg(
-                pl.col("group", "token").first(),
+                pl.col("group", "token", "fixed").first(),
                 pl.len().alias("seeds"),
                 pl.col("peak_elo").mean().round().cast(pl.Int64).alias("mean_peak"),
                 pl.col("peak_elo").min().alias("lowest_peak"),
@@ -779,7 +779,7 @@ def _(mo):
 
 
 @app.cell
-def _(CORRECTED, PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
+def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
     def small_graph(name):
         seeds = runs.filter(pl.col("model") == name).sort("seed", "order")
         best = seeds.sort("peak_elo", descending=True).row(0, named=True)
@@ -812,13 +812,13 @@ def _(CORRECTED, PALETTE, baselines, clickable, ladder, models, pl, runs, tip, x
     # Apart from the layout below, so that opening a card does not draw them again.
     small_graphs = {
         name: small_graph(name)
-        for name in models.filter(pl.col("group").str.ends_with(CORRECTED))["model"]
+        for name in models.filter("fixed")["model"]
     }
     return (small_graphs,)
 
 
 @app.cell
-def _(BASELINES, CORRECTED, PALETTE, clickable, now, pl, then, tip):
+def _(BASELINES, PALETTE, clickable, now, pl, then, tip):
     def variants_graph(group, names, place, source):
         """All models of a group in one chart, one colour each, oldest first."""
         ladder, models, (xmax, ylim) = source.ladder, source.models, source.axes
@@ -849,13 +849,12 @@ def _(BASELINES, CORRECTED, PALETTE, clickable, now, pl, then, tip):
             "lines": seeds + [m for m in means if m["points"]], "dots": dots, "legend": legend,
         }, place)
 
-    def charts(source, corrected, prefix=""):
+    def charts(source, fixed, prefix=""):
         """Per group its variants, in more than one chart if the palette's 8 colours are not
         enough. A group with a model to measure against has it first in every chart."""
-        known, out = set(source.models["model"]), {}
-        for (group,), part in source.models.sort("order").group_by("group", maintain_order=True):
-            if group.endswith(CORRECTED) != corrected:
-                continue
+        models = source.models.filter(pl.col("fixed") == fixed)
+        known, out = set(models["model"]), {}
+        for (group,), part in models.sort("order").group_by("group", maintain_order=True):
             names = part["model"].to_list()
             base = [b for b in [BASELINES.get(group)] if b in known]
             size = len(PALETTE) - len(base)
@@ -870,19 +869,19 @@ def _(BASELINES, CORRECTED, PALETTE, clickable, now, pl, then, tip):
 
 
 @app.cell
-def _(CORRECTED, before, full, mo):
+def _(before, full, mo):
     # From the full ladder, so that "what if" does not reset the picks.
-    def group_picker(rated, corrected, picked):
+    def group_picker(rated, fixed, picked):
         sizes = {}
         for r in rated.models.sort("order").iter_rows(named=True):
-            if r["group"].endswith(CORRECTED) == corrected:
+            if r["fixed"] == fixed:
                 sizes[r["group"]] = sizes.get(r["group"], 0) + 1
         options = {f"{g}  ({n} model{'s' if n > 1 else ''})": g for g, n in sizes.items()}
         return mo.ui.multiselect(options=options, value=list(options) if picked else [],
                                  label="groups", full_width=True)
 
-    after_picker = group_picker(full, corrected=True, picked=True)
-    before_picker = group_picker(before, corrected=False, picked=False) if before else None
+    after_picker = group_picker(full, fixed=True, picked=True)
+    before_picker = group_picker(before, fixed=False, picked=False) if before else None
     return after_picker, before_picker
 
 

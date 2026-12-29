@@ -26,7 +26,7 @@ def _():
     import altair as alt
     import marimo as mo
     import polars as pl
-    from fow_models import ARCHIVE, CORRECTED, describe
+    from fow_models import ARCHIVE, describe
 
     ROOT = Path(__file__).resolve().parents[2]
     BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
@@ -41,7 +41,7 @@ def _():
         legend=alt.Legend(orient="top", labelLimit=400, columns=1))
     BOARD_NAME = {"openings": "unfamiliar openings", "start": "normal start"}
     return (
-        ARCHIVE, BLUE, BOARD_NAME, BOTS, CNN, CORRECTED, FAMILY, GREY, INK, MEAN, ORANGE, Path, ROOT, SQUARES,
+        ARCHIVE, BLUE, BOARD_NAME, BOTS, CNN, FAMILY, GREY, INK, MEAN, ORANGE, Path, ROOT, SQUARES,
         alt, describe, family_colour, json, mo, pl,
     )
 
@@ -93,7 +93,7 @@ def _(ARCHIVE, Path, folder_input, json, mo):
 
 
 @app.cell
-def _(CORRECTED, FAMILY, Path, archive, before, describe, folder_input, json, mo, pl, summary):
+def _(FAMILY, Path, archive, before, describe, folder_input, json, mo, pl, summary):
     # One row per game and side: who played whom, and the points.
     _path = Path(folder_input.value) / "leaderboard_fow.jsonl"
     mo.stop(not _path.exists(), mo.callout(mo.md(
@@ -101,7 +101,7 @@ def _(CORRECTED, FAMILY, Path, archive, before, describe, folder_input, json, mo
         "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`."), kind="warn"))
     def is_old(run):
         """A model from before the fix, not a bot."""
-        return run[0] == "v" and not describe(run).group.endswith(CORRECTED)
+        return run[0] == "v" and not describe(run).fixed
 
     _rows, _runs = [], set()
     for _from, _summary, _archived in ((_path, summary, False),
@@ -140,9 +140,9 @@ def _(CORRECTED, FAMILY, Path, archive, before, describe, folder_input, json, mo
     info = {}
     for _run in sorted(_runs):
         if _run[0] == "v":
-            _name, _seed, _token, _group = describe(_run)
-            info[_run] = {"model": _name, "seed": _seed, "family": FAMILY[_token], "bot": False,
-                          "fixed": _group.endswith(CORRECTED)}
+            _m = describe(_run)
+            info[_run] = {"model": _m.name, "seed": _m.seed, "family": FAMILY[_m.token],
+                          "bot": False, "fixed": _m.fixed}
         else:
             info[_run] = {"model": _run, "seed": None, "family": "bot", "bot": True, "fixed": False}
     _info = pl.DataFrame([{"run": k, **v} for k, v in info.items()], infer_schema_length=None)
