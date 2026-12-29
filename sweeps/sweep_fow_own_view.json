@@ -1,8 +1,8 @@
 {
-  "_comment": "Does the corrected xLSTM learn more in pure self-play if the board is turned to the player's own side (network.own_view), so that both colours share what they learn? Control: v0.133.0 (seed 0) and v0.134.0 (seed 1) at the same step. Learning from labels, it found the king capture in 69% of held-out positions after 200 steps, against 48% without (one seed).",
+  "_comment": "The best recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1) with the board turned to the player's own side. At 40k steps v0.139.0 (seed 0) scored 59.4 [54.1, 64.8] and 60.5 [55.8, 65.2] of 100 against v0.134.2 and v0.136.0, the two seeds without it. A second seed for 40k steps, and at night v0.139.0 on to 120k steps. Controls: v0.134.2 and v0.136.0 at the same step.",
   "runs": [
     {
-      "name": "fow-xlstm-mixed-sq64-ownview-s0",
+      "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-40k-s1",
       "overrides": {
         "encoding.variant": "fow",
         "encoding.history": 1,
@@ -21,13 +21,22 @@
         "network.xlstm_slstm_backend": "cuda",
         "rnad.lr": 0.0001,
         "rnad.eta": 0.5,
-        "train.total_iters": 120000,
-        "train.max_batch_frames": 6000,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
         "train.checkpoint_every": 5000,
         "train.progress": false,
+        "train.seed": 1,
+        "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
-        "train.seed": 0,
         "network.own_view": true
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-s0-120k",
+      "resume": "v0.139.0",
+      "overrides": {
+        "train.total_iters": 120000
       }
     }
   ]
