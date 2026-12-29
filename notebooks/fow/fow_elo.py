@@ -303,8 +303,8 @@ def _(mo):
     the seeds. All other runs are grey. The eight models with the highest mean peak are
     picked at the start; a model with one seed is less certain than one with two or three.
 
-    **Point at a line or checkpoint** to highlight its model, **click a checkpoint** for
-    its model's card.
+    **Point at a line or checkpoint** to highlight its model, **click** it for its
+    model's card. A click on a line picks its closest checkpoint.
     """)
     return
 
@@ -729,7 +729,8 @@ def _(mo):
     show how a model does from openings; `fow_leaderboard.py` does.
 
     **Click a graph** for the model's card, which opens beside it. A click on a
-    point picks that checkpoint, a click anywhere else the model's best one.
+    point picks that checkpoint, a click on a line of a large chart its closest one,
+    and a click anywhere else in a small chart the model's best one.
     """)
     return
 

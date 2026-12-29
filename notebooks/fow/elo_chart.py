@@ -86,6 +86,17 @@ function render({ model, el }) {
       add(svg, "path", { fill: b.color, opacity: 0.13, d: path([
         ...b.points.map((p) => [p[0], p[2]]),
         ...b.points.slice().reverse().map((p) => [p[0], p[1]])]) + "Z" });
+    // The checkpoint closest to the click: of this line, or of any seed if it is an average.
+    const nearest = (line, ev) => {
+      const box = svg.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * W / box.width;
+      const y = (ev.clientY - box.top) * H / box.height;
+      const far = (d) => Math.hypot(X(d.x) - x, Y(d.y) - y);
+      const all = s.dots.filter((d) => d.model === line.model);
+      const on = all.filter((d) => line.points.some((p) => p[0] === d.x && p[1] === d.y));
+      const own = on.length && !line.dashed ? on : all;
+      return own.length ? own.reduce((a, b) => far(b) < far(a) ? b : a).player : null;
+    };
     for (const l of s.lines) {
       const e = add(svg, "path", { d: path(l.points), fill: "none", stroke: l.color,
         "stroke-width": l.width, opacity: l.opacity, "stroke-linejoin": "round",
@@ -93,8 +104,9 @@ function render({ model, el }) {
       marks.push([e, l.model]);
       if (s.highlight) {  // a wider, invisible line is easier to hit
         const t = add(svg, "path", { d: path(l.points), fill: "none", stroke: "transparent",
-          "stroke-width": 9, "pointer-events": "stroke" });
+          "stroke-width": 9, "pointer-events": "stroke", class: "hit" });
         hover(t, l.model);
+        t.addEventListener("click", (ev) => click(nearest(l, ev)));
       }
     }
     if (!s.highlight) s.legend.forEach((g, i) => {
@@ -164,8 +176,9 @@ _CSS = """
 
 
 class EloChart(anywidget.AnyWidget):
-    """Draws ``spec`` and calls ``on_click(player)`` for every click on a checkpoint, or
-    anywhere if ``spec["anywhere"]`` names one."""
+    """Draws ``spec`` and calls ``on_click(player)`` for every click on a checkpoint.
+    With ``spec["highlight"]`` a click on a line gives its closest checkpoint, and
+    ``spec["anywhere"]`` names the one for a click anywhere else."""
 
     _esm = _JS.replace("__CSS__", json.dumps(_CSS))
     spec = traitlets.Dict().tag(sync=True)
