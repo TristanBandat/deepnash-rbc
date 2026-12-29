@@ -149,3 +149,12 @@ def test_misty_scores_count_the_model_not_misty():
     rows = [game("v0.1.0_10", "misty", "white"), game("misty", "v0.1.0_20", "white"),
             game("misty", "v0.1.0_20", "draw"), game("misty", "v0.1.0_20", "error")]
     assert B.misty_scores(rows) == {"start": {"v0.1.0": (50.0, 3)}}
+
+
+def test_misty_does_not_start_without_its_engine(monkeypatch):
+    import leaderboard as B
+    import pytest
+
+    monkeypatch.setenv("STOCKFISH_EXECUTABLE", "/nowhere/stockfish")
+    with pytest.raises(SystemExit, match="Stockfish"):
+        B.check_misty()

@@ -79,7 +79,8 @@ def docker_setup_script() -> list[str]:
     case games against it fail instead of using a different engine."""
     tmp = "/tmp/stockfish/stockfish-ubuntu-x86-64-bmi2"
     return [
-        f"[ -x {STOCKFISH_PATH} ] || (curl -fsSL {STOCKFISH_URL} | tar -x -C /tmp"
+        f"[ -x {STOCKFISH_PATH} ] || (curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors"
+        f" -o /tmp/stockfish.tar {STOCKFISH_URL} && tar -x -C /tmp -f /tmp/stockfish.tar"
         f" && sha256sum {tmp} | grep -q {STOCKFISH_SHA256}"
         f" && mkdir -p {Path(STOCKFISH_PATH).parent} && mv {tmp} {STOCKFISH_PATH})",
     ]

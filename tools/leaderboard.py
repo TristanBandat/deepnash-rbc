@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import multiprocessing as mp
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -129,7 +130,9 @@ def check_misty() -> None:
     from deepnash_rbc.eval import _ensure_stockfish
     from deepnash_rbc.fow.opponents import make_fow_opponent
 
-    _ensure_stockfish()
+    engine = _ensure_stockfish()
+    if not engine or not shutil.which(engine):
+        raise SystemExit(f"misty needs Stockfish, and there is none at {engine}")
     make_fow_opponent(MISTY)
 
 
