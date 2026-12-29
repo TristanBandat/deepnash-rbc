@@ -42,7 +42,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import queue
 import re
 import time
 from typing import Dict, List, Optional
@@ -51,7 +50,7 @@ import torch
 import torch.multiprocessing as mp
 
 from . import config as config_mod
-from .async_train import BatchPrefetcher, actor_loop
+from .async_train import BatchPrefetcher, GameInbox, actor_loop
 from .checkpoints import existing_versions, find_latest_checkpoint, read_version_config
 from .cli import _apply_overrides
 from .config import Config, config_from_dict
@@ -157,15 +156,13 @@ def measure_training(
     qmax = float(cfg.train.traj_queue_size)
     cap = cfg.train.traj_queue_size
 
+    inbox = GameInbox(traj_q, cap)
+
     def drain() -> int:
-        n = 0
-        while n < cfg.train.drain_per_cycle:
-            try:
-                buffer.add(traj_q.get_nowait())
-                n += 1
-            except queue.Empty:
-                break
-        return n
+        games = inbox.take(cfg.train.drain_per_cycle)
+        for traj in games:
+            buffer.add(traj)
+        return len(games)
 
     measuring = False
     warm_deadline = _now() + warmup_s
@@ -188,7 +185,7 @@ def measure_training(
             # 1) drain queue into buffer (host-side)
             t0 = _now()
             d = drain()
-            occ = _qsize(traj_q)
+            occ = d + len(inbox)
             host = _now() - t0
 
             # 2) warmup gate: if the buffer hasn't filled, the GPU is idle waiting
@@ -238,7 +235,7 @@ def measure_training(
                 acc["wait"] += fetch_wait
                 acc["host"] += host + broadcast + sample_host
                 q_samples += 1
-                frac = occ / qmax if qmax else 0.0
+                frac = min(occ / qmax, 1.0) if qmax else 0.0
                 q_occ_sum += frac
                 q_occ_max = max(q_occ_max, frac)
                 filled = len(buffer)
@@ -248,6 +245,7 @@ def measure_training(
     finally:
         if prefetcher is not None:
             prefetcher.stop()
+        inbox.stop()
         stop_event.set()
         for p in procs:
             p.terminate()
@@ -326,13 +324,6 @@ def _reuse(cfg: Config, steps_per_s: float, traj_per_s: float) -> float:
     if traj_per_s <= 0:
         return float("inf")
     return cfg.train.batch_trajectories * steps_per_s / traj_per_s
-
-
-def _qsize(q) -> int:
-    try:
-        return q.qsize()
-    except (NotImplementedError, Exception):
-        return 0
 
 
 # -- sweep + recommendation --------------------------------------------------

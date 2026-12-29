@@ -1,34 +1,39 @@
 #!/usr/bin/env python
-"""Time a sequence model's learner step for several limits of ``train.max_batch_frames``.
+"""Time the training of a checkpoint's model on this computer, in about three minutes.
 
-    uv run python scripts/bench_learner.py checkpoints/v0.136.0/deepnash_async_v0.136.0_120000.pt \
-        --limits 0 3000 1500 800 400 --no-amp
+    uv run python scripts/bench_training.py checkpoints/v0.136.0/deepnash_async_v0.136.0_120000.pt \
+        --limits 0 3000 1000 --actors 8 14 --no-amp
 
-A batch over the limit is split into pieces of games of similar length. Small pieces hold
-less padding, which the memory part of the network (the mixer) still calculates, but each
-piece has a fixed cost. The result of the step is the same, only the time and the GPU memory
-differ. The games are played with the checkpoint, so their lengths are the real ones.
+- Learner: the time and GPU memory of a step for several limits of ``train.max_batch_frames``,
+  and how long the CPU needs to launch it. If that is close to the time of the step, the GPU
+  waits for the CPU. The games are played with the checkpoint, so their lengths are real.
+- Loop: learner and self-play together, for several numbers of self-play processes
+  (``deepnash-bench`` has more options for this part).
 
-With ``--queue gpu`` a clearml-agent does it, and the checkpoint is named v<version>@<step>:
+With ``--queue gpu`` a clearml-agent does it, and the checkpoint is named v<version>@<step>.
+The results are the task's artifact ``results``:
 
-    uv run --extra clearml python scripts/bench_learner.py v0.136.0@120000 --queue gpu
+    uv run --extra clearml python scripts/bench_training.py v0.136.0@120000 --queue gpu
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import platform
 import time
 
 import numpy as np
 
-LIMITS = [0, 3000, 2000, 1500, 1000, 700, 400]
+LIMITS = [0, 1000, 400]
+ACTORS = [16, 32, 48]
 
 
-def bench(checkpoint: str, limits: list[int], games: int, amp: bool) -> list[dict]:
+def bench(checkpoint: str, limits: list[int], actors: list[int], games: int, amp: bool) -> dict:
     os.environ.setdefault("CUDA_HOME", "/nonexistent")  # the xlstm package asks for it
     import torch
 
+    from deepnash_rbc.bench import measure_training
     from deepnash_rbc.config import Config, NetworkConfig, RNaDConfig, apply_variant
     from deepnash_rbc.play_session import load_net
     from deepnash_rbc.rnad.trainer import RNaDLearner
@@ -37,10 +42,13 @@ def bench(checkpoint: str, limits: list[int], games: int, amp: bool) -> list[dic
     device = torch.device("cuda")
     net, enc = load_net(checkpoint, device)
     if not net.is_temporal:
-        raise SystemExit("a ResNet has no padding, so the limit does not matter")
+        limits = [0]  # a ResNet has no padding
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
     cfg = apply_variant(Config(encoding=enc, network=NetworkConfig(**saved["net_cfg"]),
                                rnad=RNaDConfig(q_critic=True, q_correction=1.0, amp=amp)))
+    computer = {"cpu": cpu_name(), "cores": os.cpu_count(),
+                "gpu": torch.cuda.get_device_name(), "ms per move, 1 core": move_time(cfg, net)}
+    print(computer, flush=True)
     torch.manual_seed(0)
     trajs = collect(net, device, cfg, games)
     rng = np.random.default_rng(0)
@@ -50,7 +58,16 @@ def bench(checkpoint: str, limits: list[int], games: int, amp: bool) -> list[dic
     for limit in limits:
         cfg.train.max_batch_frames = limit
         net, _ = load_net(checkpoint, device)
-        learner, times, parts = RNaDLearner(cfg, net, device), [], []
+        learner, times, launch, parts = RNaDLearner(cfg, net, device), [], [], []
+        accumulate = learner._accumulate
+
+        def timed(*args):
+            begin = time.perf_counter()
+            out = accumulate(*args)
+            launch[-1] += time.perf_counter() - begin
+            return out
+
+        learner._accumulate = timed
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
         try:
@@ -59,6 +76,7 @@ def bench(checkpoint: str, limits: list[int], games: int, amp: bool) -> list[dic
                 start = time.perf_counter()
                 col = learner.collate(batch)
                 parts.append(len(learner._split_for_budget(col)))
+                launch.append(0.0)
                 learner.update_collated(col)
                 torch.cuda.synchronize()
                 times.append(time.perf_counter() - start)
@@ -66,11 +84,50 @@ def bench(checkpoint: str, limits: list[int], games: int, amp: bool) -> list[dic
             print(f"limit {limit}: out of memory", flush=True)
             continue
         rows.append({"limit": limit, "ms": round(1e3 * float(np.mean(times[3:])), 1),
+                     "cpu ms": round(1e3 * float(np.mean(launch[3:])), 1),
                      "pieces": round(float(np.mean(parts[3:])), 1),
                      "peak GB": round(torch.cuda.max_memory_allocated() / 1e9, 2)})
         print(rows[-1], flush=True)
         del learner, net
-    return rows
+    torch.cuda.empty_cache()
+    cfg.train.max_batch_frames = limits[0]
+    loop = []
+    for n in actors:
+        full = measure_training(cfg, n, warmup_s=12.0, measure_s=20.0, weights=checkpoint)
+        loop.append({k: full[k] for k in (
+            "actors", "steps_per_s", "traj_per_s", "fresh_per_step", "gpu_step_ms", "host_ms",
+            "data_wait_frac")})
+        print(loop[-1], flush=True)
+    return {"computer": computer, "learner": rows, "loop": loop}
+
+
+def cpu_name() -> str:
+    if os.path.exists("/proc/cpuinfo"):
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    return platform.processor()
+
+
+def move_time(cfg, net) -> float:
+    """Milliseconds per move of one self-play process while the other cores are idle."""
+    import copy
+
+    import torch
+
+    from deepnash_rbc.selfplay import play_one_game
+
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    cpu, moves, net = torch.device("cpu"), 0, copy.deepcopy(net).cpu()
+    play_one_game(net, cpu, cfg)
+    start = time.perf_counter()
+    while time.perf_counter() - start < 5.0:
+        moves += sum(len(t) for t in play_one_game(net, cpu, cfg))
+    spent = time.perf_counter() - start
+    torch.set_num_threads(threads)
+    return round(1e3 * spent / max(moves, 1), 2)
 
 
 def execute(task) -> None:
@@ -79,9 +136,10 @@ def execute(task) -> None:
     p = task.get_parameters_as_dict()["bench"]
     version, step = store.resolve_source(p["checkpoint"])
     vdir = store.fetch_version(version, store.run_dir() / "checkpoints", [step])
-    rows = bench(str(vdir / f"deepnash_async_v{version}_{step}.pt"),
-                 [int(x) for x in p["limits"].split()], int(p["games"]), amp=True)
-    task.upload_artifact("results", rows, wait_on_upload=True)
+    results = bench(str(vdir / f"deepnash_async_v{version}_{step}.pt"),
+                    [int(x) for x in p["limits"].split()],
+                    [int(x) for x in p["actors"].split()], int(p["games"]), amp=True)
+    task.upload_artifact("results", results, wait_on_upload=True)
 
 
 def main() -> None:
@@ -89,6 +147,7 @@ def main() -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkpoint", nargs="?", help="a file, or v<version>@<step> with --queue")
     ap.add_argument("--limits", type=int, nargs="+", default=LIMITS)
+    ap.add_argument("--actors", type=int, nargs="*", default=ACTORS)
     ap.add_argument("--games", type=int, default=100)
     ap.add_argument("--no-amp", action="store_true", help="needed on older GPUs")
     ap.add_argument("--queue", help="queue it on ClearML instead of running it here")
@@ -96,17 +155,18 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.checkpoint and not args.queue:
-        bench(args.checkpoint, args.limits, args.games, not args.no_amp)
+        bench(args.checkpoint, args.limits, args.actors, args.games, not args.no_amp)
         return
     from deepnash_rbc import clearml_queue as Q
     from deepnash_rbc import tracking
 
     if args.checkpoint:
         tid = Q.create_and_enqueue(
-            f"{tracking.base_project()}/fow/bench", f"learner step {args.checkpoint}",
-            "scripts/bench_learner.py",
+            f"{tracking.base_project()}/fow/bench", f"training speed {args.checkpoint}",
+            "scripts/bench_training.py",
             {"bench": Q.str_params({"checkpoint": args.checkpoint, "games": args.games,
-                                    "limits": " ".join(map(str, args.limits))})},
+                                    "limits": " ".join(map(str, args.limits)),
+                                    "actors": " ".join(map(str, args.actors))})},
             args.queue, Q.git_source(args.allow_dirty), "testing", ["variant:fow", "queued"])
         print(f"task {tid} -> queue {args.queue}")
         return

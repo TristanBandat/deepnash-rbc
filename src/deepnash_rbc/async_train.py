@@ -18,9 +18,8 @@ Two knobs set the actor topology, and they are not interchangeable:
   * ``async_actors`` -- processes, i.e. how many cores go to self-play.
   * ``actor_games``  -- concurrent games *inside* each process. Above 1 the
     process interleaves that many games on threads and serves them from a single
-    batched forward (``infer.InferenceBatcher``), which is 2-3x cheaper per
-    position than the batch-1 forward an actor would otherwise issue. Total
-    concurrent games is the product.
+    batched forward (``infer.InferenceBatcher``), about 1.3x the moves per
+    process with 4 games. Total concurrent games is the product.
 Weights reach every actor through one shared slab (``weights.WeightBus``) rather
 than one pickle per actor, so broadcast cost no longer grows with actor count.
 
@@ -37,6 +36,7 @@ import queue
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import asdict
 from typing import Dict, List, Optional
 
@@ -169,6 +169,52 @@ def _batched_actor_loop(net, device, cfg: Config, traj_q, stop_event, pause_even
         batcher.stop()
 
 
+# -- receiving games (learner-side thread) -------------------------------------
+class GameInbox:
+    """Takes the games off the actors' queue all the time, on a thread of its own.
+
+    The pipe behind the queue holds 64 KB, about one game, and the next one only gets in
+    after the last has been read. A learner that looks into the queue once per step therefore
+    finds a few games however many are waiting, and the actors spend most of their time
+    waiting for room. At most ``limit`` games wait here; then the queue fills up and the
+    actors drop games, as intended (backpressure)."""
+
+    def __init__(self, traj_q, limit: int):
+        self._queue = traj_q
+        self._limit = limit
+        self._games: deque = deque()
+        self._error: Optional[BaseException] = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="game-inbox", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        try:
+            while not self._stop.is_set():
+                if len(self._games) >= self._limit:
+                    time.sleep(0.005)
+                    continue
+                try:
+                    self._games.append(self._queue.get(timeout=0.2))
+                except queue.Empty:
+                    pass
+        except BaseException as e:  # noqa: BLE001 -- raised again in take()
+            self._error = e
+
+    def take(self, most: int) -> List:
+        """The games that have arrived, oldest first, at most ``most`` of them."""
+        if self._error is not None:
+            raise RuntimeError("receiving games failed") from self._error
+        return [self._games.popleft() for _ in range(min(most, len(self._games)))]
+
+    def __len__(self) -> int:
+        return len(self._games)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=3)
+
+
 # -- batch prefetch (learner-side thread) --------------------------------------
 class BatchPrefetcher:
     """Stages the CPU half of the next learner step(s) on a background thread.
@@ -283,6 +329,8 @@ def run_async(cfg: Config | None = None) -> None:
         p.start()
         procs.append(p)
 
+    inbox = GameInbox(traj_q, cfg.train.traj_queue_size)
+
     def _broadcast():
         bus.publish(net)
 
@@ -348,16 +396,12 @@ def run_async(cfg: Config | None = None) -> None:
                 last_log = 0.0
 
             # 1) drain finished trajectories into the buffer
-            drained = 0
-            while drained < cfg.train.drain_per_cycle:
-                try:
-                    traj = traj_q.get_nowait()
-                    buffer.add(traj)
-                    game_stats.add(traj)
-                    drained += 1
-                    games_seen += 1
-                except queue.Empty:
-                    break
+            games = inbox.take(cfg.train.drain_per_cycle)
+            for traj in games:
+                buffer.add(traj)
+                game_stats.add(traj)
+            drained = len(games)
+            games_seen += drained
 
             # 2) warmup gate (with deadlock detection)
             if len(buffer) < cfg.train.min_buffer_to_train:
@@ -383,10 +427,10 @@ def run_async(cfg: Config | None = None) -> None:
                 last = stats
                 step = last["steps"]
                 # game statistics every GAME_STATS_EVERY steps keep the JSONL small
-                games = game_stats.summary() if step % GAME_STATS_EVERY == 0 else {}
+                stats_of_games = game_stats.summary() if step % GAME_STATS_EVERY == 0 else {}
                 metrics.log({"step": step, "type": "train", "drained": drained,
                              "games_seen": games_seen, "buffer": len(buffer), **last,
-                             **games})
+                             **stats_of_games})
                 pbar.update(step - pbar.n)  # advance bar to the current step
 
             # 4) broadcast fresh weights to actors
@@ -407,8 +451,8 @@ def run_async(cfg: Config | None = None) -> None:
 
             if time.time() - last_log > 10:
                 tqdm.write(f"[async step {step}] buffer={len(buffer)} "
-                           f"qsize~{_qsize(traj_q)} games_seen={games_seen} {last}")
-                pbar.set_postfix(buf=len(buffer), q=_qsize(traj_q),
+                           f"waiting={len(inbox)} games_seen={games_seen} {last}")
+                pbar.set_postfix(buf=len(buffer), q=len(inbox),
                                  games=games_seen, loss=round(last.get("loss", 0.0), 3))
                 last_log = time.time()
     except BaseException as e:
@@ -418,6 +462,7 @@ def run_async(cfg: Config | None = None) -> None:
         pbar.close()
         if prefetcher is not None:
             prefetcher.stop()
+        inbox.stop()
         stop_event.set()
         # terminate actors directly (they may be mid-game and not checking the
         # event); they are stateless self-play workers so this is safe.
@@ -432,13 +477,6 @@ def run_async(cfg: Config | None = None) -> None:
             p.join(timeout=3)
         tracker.close(exc)
         print("[async] stopped")
-
-
-def _qsize(q) -> int:
-    try:
-        return q.qsize()
-    except NotImplementedError:  # macOS
-        return -1
 
 
 def main(cfg: Config | None = None) -> None:

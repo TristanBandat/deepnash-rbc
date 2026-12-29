@@ -76,27 +76,28 @@ whole game through the network again for every move. That matches training
 exactly, while `recurrent` matches it to rounding, but at move 300 it is about six
 times slower. Runs from before this setting keep `prefix`.
 
-Measured on the RTX 2080 (fp32, a learner step of 4 games × 150 decisions; acting on
+Measured on the RTX 2080 (fp32, a learner step of 4 games × 150 decisions, acting on
 one CPU thread). The L40S is faster, but the ratios hold:
 
 | Fog of War model | Parameters | Learner step | Memory | Move 1 | Move 300 |
 |---|---|---|---|---|---|
-| LSTM 128×2, `mean` (v0.76.0) | 1.55 M | 34 ms | 0.46 GB | 4.4 ms | 1.6 ms |
-| LSTM 256×4, `flatten` | 5.50 M | 42 ms | 0.49 GB | 4.1 ms | 2.3 ms |
-| LSTM 512×4, `flatten` | 13.96 M | 52 ms | 0.55 GB | 8.5 ms | 5.9 ms |
-| LSTM, `square` 64×2 | 1.41 M | 38 ms | 0.61 GB | 4.4 ms | 1.7 ms |
-| LSTM, `square` 128×2 | 1.87 M | 56 ms | 0.82 GB | 4.7 ms | 2.1 ms |
-| xLSTM 128×2, one sLSTM, `prefix` (v0.77.0) | 1.50 M | 94 ms | 0.48 GB | 3.1 ms | 15.8 ms |
-| xLSTM 256×4, `flatten`, mLSTM only | 5.07 M | 42 ms | 0.54 GB | 3.0 ms | 2.5 ms |
-| xLSTM 512×6, `flatten`, mLSTM only | 15.44 M | 52 ms | 0.78 GB | 6.2 ms | 4.5 ms |
-| xLSTM 256×4, `flatten`, two sLSTM | 5.09 M | 174 ms | 0.82 GB | 3.9 ms | 2.5 ms |
-| xLSTM 256×4, `flatten`, sLSTM only | 5.11 M | 332 ms | 1.10 GB | 3.5 ms | 2.5 ms |
-| xLSTM, `square` 64×2, mLSTM only | 1.41 M | 116 ms | 2.13 GB | 3.0 ms | 2.4 ms |
-| xLSTM, `square` 64×2, one sLSTM | 1.41 M | 168 ms | 2.09 GB | 3.1 ms | 2.5 ms |
+| LSTM 128×2, `mean` | 1.55 M | 52 ms | 0.59 GB | 1.0 ms | 1.0 ms |
+| LSTM 256×4, `flatten` | 5.50 M | 65 ms | 0.67 GB | 2.2 ms | 1.8 ms |
+| LSTM 512×4, `flatten` | 13.96 M | 82 ms | 0.83 GB | 5.9 ms | 5.7 ms |
+| LSTM, `square` 64×2 | 1.41 M | 58 ms | 0.79 GB | 1.2 ms | 1.1 ms |
+| LSTM, `square` 128×2 | 1.87 M | 84 ms | 1.03 GB | 1.4 ms | 1.3 ms |
+| xLSTM 128×2, one sLSTM, `prefix` | 1.50 M | 121 ms | 0.65 GB | 1.8 ms | 13.3 ms |
+| xLSTM 256×4, `flatten`, mLSTM only | 5.07 M | 54 ms | 0.77 GB | 2.2 ms | 2.1 ms |
+| xLSTM 512×6, `flatten`, mLSTM only | 15.30 M | 80 ms | 1.19 GB | 5.4 ms | 5.0 ms |
+| xLSTM 256×4, `flatten`, two sLSTM | 5.09 M | 53 ms (217) | 0.74 GB | 2.2 ms | 2.0 ms |
+| xLSTM 256×4, `flatten`, sLSTM only | 5.11 M | 51 ms (399) | 0.71 GB | 2.1 ms | 1.9 ms |
+| xLSTM, `square` 64×2, mLSTM only | 1.41 M | 114 ms | 2.41 GB | 2.0 ms | 2.0 ms |
+| xLSTM, `square` 64×2, one sLSTM | 1.41 M | 95 ms (180) | 2.00 GB | 2.0 ms | 1.9 ms |
 
-Every sLSTM block runs its decisions one after another, which is what makes those
-models slow to train. An xLSTM with `square` needs about 4.5 times the memory of the
-others: set `train.max_batch_frames` for it.
+An sLSTM block runs its decisions one after another. The learner steps above use our GPU
+kernels for that (`network.xlstm_slstm_backend=cuda`), in brackets is the PyTorch loop that is
+the default. An xLSTM with `square` needs about three times the memory of the others. If a
+batch does not fit, set `train.max_batch_frames`.
 
 ## What a run writes
 
@@ -259,11 +260,20 @@ version, so that it measures your model and not the defaults:
 uv run deepnash-bench --version 0.59.0 --counts 8,16,30 --actor-games 1,2,4
 ```
 
-- `--async-actors`: processes playing games, one core each.
-- `--actor-games`: games per process. They share one network call, which helps the
-  ResNet a lot and the transformer little.
+- `--async-actors`: processes playing games, one core each. More of them do not make a
+  learner step faster. They give each step more new games, so the learner trains on moves of
+  a more recent policy.
+- `--actor-games`: games per process. They share one network call. With 4 games a process
+  plays about a third more moves with the ResNet, a quarter more with the xLSTM.
 - `train.max_batch_frames`: limits GPU memory for the sequence models by splitting
   large batches. The result stays the same.
+
+To see how fast a model trains on the server, queue a measurement of a few minutes. It times
+the learner step and the whole training with different numbers of processes:
+
+```sh
+uv run --extra clearml python scripts/bench_training.py v0.136.0@120000 --queue gpu
+```
 
 `deepnash-train` is a simpler trainer in a single process. It is much slower, but
 easier to debug.
