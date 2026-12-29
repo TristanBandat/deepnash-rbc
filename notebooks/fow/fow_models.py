@@ -22,6 +22,15 @@ BASELINES = {
     "CNN, training settings": "CNN H8 η0.5",
 }
 
+# The settled parts of the recipe, one letter each in the names: "[acp]" has all three. What
+# is still being tested is written out; once settled, it can get a letter here.
+CODES = {
+    "a": "**a**ligned, reads each move's score at the right square",
+    "c": "**c**ritic, a second network scores every legal move during training",
+    "p": "**p**layed result, corrects the critic's scores with how the played move turned out",
+}
+CODES_TEXT = "; ".join(f"*{letter}* = {text}" for letter, text in CODES.items())
+
 # The results of the models from before the fix. They are complete: those models have left
 # the ladder and the leaderboard, which started again with the fixed ones on 29.12.2026.
 ARCHIVE = "before_fix"
@@ -29,7 +38,7 @@ ARCHIVE = "before_fix"
 
 def describe(version: str) -> Model:
     """What a run is, from its config. The name has everything that sets it apart from
-    other runs but the seed, e.g. ``xLSTM square 64 enc8 +openings``, so runs with the
+    other runs but the seed, e.g. ``xLSTM square 64 enc8 [ac] +openings``, so runs with the
     same name are seeds of one model. 4 encoder blocks, 2 mixer layers with square
     tokens, learning rate 1e-4 (CNN: 5e-5) and every option at its default are not
     mentioned. CNNs from before the fix of the move output that differ only in how they are
@@ -71,20 +80,20 @@ def describe(version: str) -> Model:
             ("value", rnad.get("value_coef", 1.0), 1.0),
         ) if value != usual)
     name += settings
+    critic = rnad.get("q_critic")
+    codes = "".join(letter for letter, on in (
+        ("a", net.get("aligned_moves")), ("c", critic),
+        ("p", critic and rnad.get("q_correction"))) if on)
+    if codes:
+        name += f" [{codes}]"
     if cfg["train"].get("fow_opening_share"):
         name += " +openings" if cfg["train"].get("fow_opening_file") else " +random openings"
-    if net.get("aligned_moves"):
-        name += " +aligned"
     if net.get("own_view"):
         name += " +own view"
     if net.get("piece_head"):
         name += " +pieces"
     if rnad.get("neurd_center"):
         name += " +centred"
-    if rnad.get("q_critic"):
-        name += " +critic"
-        if rnad.get("q_correction"):
-            name += " +played result"
     if cfg["train"].get("fow_opponent"):
         name += f" vs {cfg['train']['fow_opponent']}"
     if cfg["train"].get("fork_source"):

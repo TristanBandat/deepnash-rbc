@@ -26,7 +26,7 @@ def _():
     import altair as alt
     import marimo as mo
     import polars as pl
-    from fow_models import ARCHIVE, describe
+    from fow_models import ARCHIVE, CODES_TEXT, describe
 
     ROOT = Path(__file__).resolve().parents[2]
     BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
@@ -41,7 +41,7 @@ def _():
         legend=alt.Legend(orient="top", labelLimit=400, columns=1))
     BOARD_NAME = {"openings": "unfamiliar openings", "start": "normal start"}
     return (
-        ARCHIVE, BLUE, BOARD_NAME, BOTS, CNN, FAMILY, GREY, INK, MEAN, ORANGE, Path, ROOT, SQUARES,
+        ARCHIVE, BLUE, BOARD_NAME, BOTS, CNN, CODES_TEXT, FAMILY, GREY, INK, MEAN, ORANGE, Path, ROOT, SQUARES,
         alt, describe, family_colour, json, mo, pl,
     )
 
@@ -60,7 +60,7 @@ def _(mo):
     - **Unfamiliar openings**: positions the models never trained from. The fairer test.
     - **Normal start**: here a model can win with a few memorised lines.
 
-    The charts show the models **after the fix** of the move output (*+aligned*). Those from
+    The charts show the models **after the fix** of the move output (*[a]* in the name). Those from
     before it have the same charts in a section of their own at the end. In both, points count
     the games against the other models **of that section**, so the two cannot be compared.
     *Who beats whom?* shows how the new ones do against the old ones.
@@ -394,17 +394,17 @@ def _(fresh, show_strength):
 
 
 @app.cell
-def _(mo):
-    mo.md("""
+def _(CODES_TEXT, mo):
+    mo.md(f"""
+    **Letters in brackets** are the settled parts of the recipe: {CODES_TEXT}. What is still
+    being tested is written out.
+
     *CNN: H is how many past boards it sees, η how strongly training is held back.
     LSTM / xLSTM: token type and size (width x layers). enc8 and enc16: 8 or 16 encoder
     blocks instead of 4. +openings: half of the training games started from balanced
     openings. batch, c_clip, neurd_clip, value: training settings that differ from the usual
-    ones. +aligned: reads each move's score at the square the move starts from, all others
-    read it from the wrong square. +own view: the board is turned for Black. +critic: a
-    second network scores every legal move during training; +played result: corrected by how
-    the played move turned out. The types differ in more than the
-    network: the CNNs see 8 to 32 past boards and trained for 80k steps, the others see
+    ones. +own view: the board is turned for Black. The types differ in more than the network:
+    the CNNs see 8 to 32 past boards and trained for 80k steps, the others see
     one board and mostly trained for 120k. So this shows which **recipe** wins, not why.*
     """)
     return

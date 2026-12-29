@@ -38,7 +38,7 @@ def _():
     import torch
     from elo_chart import EloChart
     from fow_board import FowBoard
-    from fow_models import ARCHIVE, BASELINES, describe
+    from fow_models import ARCHIVE, BASELINES, CODES_TEXT, describe
 
     from deepnash_rbc.analysis.elo import bradley_terry
     from deepnash_rbc.fow.opponents import make_fow_opponent
@@ -48,7 +48,7 @@ def _():
 
     ROOT = Path(__file__).resolve().parents[2]
     return (
-        ARCHIVE, BASELINES, Counter, EloChart, FowBoard, FowPlayer, FowSession, Path,
+        ARCHIVE, BASELINES, CODES_TEXT, Counter, EloChart, FowBoard, FowPlayer, FowSession, Path,
         ROOT, SimpleNamespace, alt, bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
     )
 
@@ -747,12 +747,12 @@ def _(close_pair, get_pair, mo, pl, results, sides):
 
 
 @app.cell
-def _(mo):
-    mo.md("""
+def _(CODES_TEXT, mo):
+    mo.md(f"""
     ## Models by group
 
     Up to v0.132 the networks read nearly every move's score from the wrong square. Models
-    **after the fix** (*+aligned*) and **before the fix** are therefore apart, and only the first
+    **after the fix** (*[a]*) and **before the fix** are therefore apart, and only the first
     are in the rest of this notebook. Pick the groups
     to show; a group is a network and how the board is turned into tokens for its mixer
     (mean, flatten or square, the CNNs have none).
@@ -762,11 +762,13 @@ def _(mo):
     solid line. After the fix, a **small chart** per model shows its seeds with their
     ±1σ bands. The large point is the peak, the dashed lines are stockfish and attacker.
 
+    The letters in brackets are the settled parts of the recipe: {CODES_TEXT}. What is still
+    being tested is written out.
+
     In the names, *enc8* means 8 encoder blocks instead of 4, and *+openings* that half of
     the training games started from balanced openings. *batch*, *c_clip*, *neurd_clip* and
     *value* are training settings that differ from the usual ones. *+own view* turns the
-    board for Black, *+critic* adds a second network that scores every legal move during
-    training, and *+played result* corrects its scores with how the played move turned out.
+    board for Black.
 
     The ladder itself only plays from the normal start, so it does not
     show how a model does from openings; `fow_leaderboard.py` does.
