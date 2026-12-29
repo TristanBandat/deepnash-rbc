@@ -403,7 +403,7 @@ def _(CODES_TEXT, mo):
     LSTM / xLSTM: token type and size (width x layers). enc8 and enc16: 8 or 16 encoder
     blocks instead of 4. +openings: half of the training games started from balanced
     openings. batch, c_clip, neurd_clip, value: training settings that differ from the usual
-    ones. +own view: the board is turned for Black. The types differ in more than the network:
+    ones. The types differ in more than the network:
     the CNNs see 8 to 32 past boards and trained for 80k steps, the others see
     one board and mostly trained for 120k. So this shows which **recipe** wins, not why.*
     """)

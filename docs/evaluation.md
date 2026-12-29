@@ -64,6 +64,25 @@ The notebook starts with a short summary in words and then answers one question 
 points out of 100 games. Runs that differ only in the seed count as one model. The Elo with its
 error bars and every single checkpoint are at the end, under Details.
 
+### Names of the models
+
+The notebooks name a model after its settings, for example `xLSTM square 64 enc8 [acpo]`: network,
+tokens, size, and whatever differs from the usual settings. The letters in brackets are the parts of
+the recipe that have proven themselves:
+
+| Letter | Meaning | Setting |
+|---|---|---|
+| `a` | aligned: each move's score is read at the square it starts from | `network.aligned_moves` |
+| `c` | critic: a second network scores every legal move during training | `rnad.q_critic` |
+| `p` | played result: how the played move turned out corrects the critic's scores | `rnad.q_correction` |
+| `o` | own view: the board is turned to the player's own side | `network.own_view` |
+
+What is still being tested is written out, such as `c_clip0.3` or `+openings`. Once it has proven itself,
+give it a letter in `CODES` in `notebooks/fow/fow_models.py` and a row here. Models from before the
+corrected move output have no brackets.
+
+### Files
+
 The games are in `results/leaderboard_fow.jsonl` and what is made from them in
 `results/leaderboard_fow_summary.json`. Only missing games are played. On ClearML,
 every Fog of War tournament queues `scripts/clearml_leaderboard.py`, which adds the new

@@ -767,8 +767,7 @@ def _(CODES_TEXT, mo):
 
     In the names, *enc8* means 8 encoder blocks instead of 4, and *+openings* that half of
     the training games started from balanced openings. *batch*, *c_clip*, *neurd_clip* and
-    *value* are training settings that differ from the usual ones. *+own view* turns the
-    board for Black.
+    *value* are training settings that differ from the usual ones.
 
     The ladder itself only plays from the normal start, so it does not
     show how a model does from openings; `fow_leaderboard.py` does.

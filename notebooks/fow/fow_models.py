@@ -22,12 +22,13 @@ BASELINES = {
     "CNN, training settings": "CNN H8 η0.5",
 }
 
-# The settled parts of the recipe, one letter each in the names: "[acp]" has all three. What
+# The settled parts of the recipe, one letter each in the names: "[acpo]" has all four. What
 # is still being tested is written out; once settled, it can get a letter here.
 CODES = {
     "a": "**a**ligned, reads each move's score at the right square",
     "c": "**c**ritic, a second network scores every legal move during training",
     "p": "**p**layed result, corrects the critic's scores with how the played move turned out",
+    "o": "**o**wn view, the board is turned to the player's own side",
 }
 CODES_TEXT = "; ".join(f"*{letter}* = {text}" for letter, text in CODES.items())
 
@@ -83,13 +84,12 @@ def describe(version: str) -> Model:
     critic = rnad.get("q_critic")
     codes = "".join(letter for letter, on in (
         ("a", net.get("aligned_moves")), ("c", critic),
-        ("p", critic and rnad.get("q_correction"))) if on)
+        ("p", critic and rnad.get("q_correction")),
+        ("o", net.get("own_view"))) if on)
     if codes:
         name += f" [{codes}]"
     if cfg["train"].get("fow_opening_share"):
         name += " +openings" if cfg["train"].get("fow_opening_file") else " +random openings"
-    if net.get("own_view"):
-        name += " +own view"
     if net.get("piece_head"):
         name += " +pieces"
     if rnad.get("neurd_center"):
