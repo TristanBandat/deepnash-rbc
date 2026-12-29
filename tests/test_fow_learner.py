@@ -187,7 +187,7 @@ def test_sequence_learner_sees_the_opening_the_actor_saw(arch, extra, budget):
     parts = learner._split_for_budget(learner.collate(trajs))
     assert (len(parts) > 1) == (budget > 0)
     for part in parts:
-        seq, valid, (rows, cols), _, actions, logp, legals = learner._to_device_seq(part)
+        seq, valid, (rows, cols), _, actions, logp, legals, _ = learner._to_device_seq(part)
         assert len(rows) == sum(part.lengths)
         assert int(valid.sum()) == sum(len(t.frames) for t in part.trajectories)
         with torch.no_grad():

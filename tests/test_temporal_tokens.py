@@ -89,6 +89,33 @@ def test_steps_match_training_forward(spec):
                 torch.testing.assert_close(m, move[i, g: g + 1], **TOL)
 
 
+@pytest.mark.parametrize("spec", [*SPECS, "transformer"])
+def test_leaving_out_the_padding_changes_nothing(spec):
+    """Outputs and gradients with ``index`` are those of the padded calculation. In double
+    precision, so that only a real difference could fail it."""
+    lengths, t = [7, 2, 4], 7
+    mask = torch.arange(t).unsqueeze(1) < torch.tensor(lengths)
+    index = mask.flatten().nonzero()[:, 0].flip(0)  # any order
+    torch.manual_seed(1)
+    seq = _frames(t, 3).double() * mask.view(t, 3, 1, 1, 1)
+    results = []
+    for picked in (False, True):
+        net = _net(**SPECS.get(spec, {"arch": spec})).double()
+        with torch.no_grad():
+            for p in net.parameters():  # weights of zero would hide a mistake
+                p.add_(0.05 * torch.ones_like(p))
+        out = net(seq, mask, index=index) if picked else net(seq, mask)
+        if not picked:
+            out = [x.flatten(0, 1)[index] for x in out]
+        sum((x * torch.linspace(0, 1, x.numel(), dtype=x.dtype).view_as(x)).sum() for x in out).backward()
+        results.append((out, [p.grad for p in net.parameters()]))
+    for old, new in zip(*results):
+        for a, b in zip(old, new):
+            assert (a is None) == (b is None)
+            if a is not None:
+                torch.testing.assert_close(a, b, rtol=1e-9, atol=1e-9)
+
+
 @pytest.mark.parametrize("spec", SPECS)
 def test_step_batched_with_staggered_games(spec):
     """Games join and leave the batch at different times; some states are None."""

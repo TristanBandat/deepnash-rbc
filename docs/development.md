@@ -59,6 +59,7 @@ Those not described on another page. Each explains its options at the top of the
 |---|---|
 | `scripts/clearml_teach.py` | Diagnosis: teaches a model a habit with labels and watches whether self-play keeps it |
 | `scripts/clearml_trace.py` | Diagnosis: measures what each learner step does to the scores of good moves |
+| `scripts/bench_learner.py` | Time and GPU memory of a learner step by `train.max_batch_frames`, with real games of a checkpoint |
 | `scripts/bench_slstm.py` | Speed and accuracy of the ways to run sLSTM blocks on a GPU |
 | `scripts/bench_slstm_step.py` | Time of an xLSTM learner step by batch size |
 | `scripts/compare_slstm_patch.py` | Checks that our faster PyTorch sLSTM loop gives the same numbers as the original |

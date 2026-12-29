@@ -184,8 +184,9 @@ norm is limited to `grad_clip = 10`, and Adam takes the step with `lr = 5e-5` or
 so a continued run follows the same curve.
 
 A batch is 32 whole trajectories of different lengths. For the sequence models it is
-padded to the longest. With `max_batch_frames`, large batches are split and their
-gradients added up, which gives the same step with less memory.
+padded to the longest, but only the memory part of the network calculates the padding, all
+other layers skip it. With `max_batch_frames`, large batches are split into games of similar
+length and their gradients added up, which gives the same step with less memory.
 
 Code: `_losses_and_backward` and `_apply_update` in `rnad/trainer.py`.
 

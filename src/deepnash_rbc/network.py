@@ -696,31 +696,39 @@ class TemporalNet(nn.Module):
         return value, sense_logits, move_logits
 
     # -- training entry (batched sequences) ----------------------------------
-    def forward(self, seq: torch.Tensor, mask: torch.Tensor, pieces: bool = False):
+    def forward(self, seq: torch.Tensor, mask: torch.Tensor, pieces: bool = False,
+                index: torch.Tensor | None = None):
         # pieces: also return the piece head's output (training only)
         # seq: [T, B, F, 8, 8]; mask (valid): [T, B] bool
+        # index: positions t * B + b of the valid frames. Everything but the mixer then
+        # runs on these frames only, instead of on the padding of the shorter games too,
+        # and the outputs are flat, [len(index), *], in the order of index.
         t, b = seq.shape[0], seq.shape[1]
         frames = seq.reshape(t * b, *seq.shape[2:])
+        if index is not None:
+            frames = frames[index]
         spatial, tok = self._encode(frames)
+        if index is not None:  # the mixer wants whole sequences: zeros for the padding
+            tok = tok.new_zeros(t * b, *tok.shape[1:]).index_copy(0, index, tok)
         if self.square:
             # every square of every game is its own sequence for the mixer:
             # [T*B, 64, d] -> [T, B*64, d], and the mask follows its game
             tok = tok.reshape(t, b * 64, self.d)
             sq_mask = mask.unsqueeze(-1).expand(t, b, 64).reshape(t, b * 64)
             ctx = self.mixer.sequence(tok, sq_mask).reshape(t * b, 64, self.d)
-            fused = self._apply_film(spatial, ctx)
         else:
             tok = tok.view(t, b, self.d)
-            ctx = self.mixer.sequence(tok, mask)  # [T, B, D] (causal)
-            spatial = spatial.view(t, b, self.c, 8, 8)
-            fused = self._apply_film(spatial, ctx).reshape(t * b, self.c, 8, 8)
-        value, sense_logits, move_logits = self._heads(fused, frames)
-        out = (
-            value.view(t, b),
-            sense_logits.view(t, b, -1),
-            move_logits.view(t, b, -1),
-        )
-        return (*out, self.piece_head(fused).view(t, b, -1)) if pieces else out
+            ctx = self.mixer.sequence(tok, mask).reshape(t * b, self.d)  # (causal)
+        if index is not None:
+            ctx = ctx[index]
+        fused = self._apply_film(spatial, ctx)
+        out = self._heads(fused, frames)
+        if pieces:
+            out = (*out, self.piece_head(fused))
+        if index is not None:
+            return out
+        value, *rest = out
+        return (value.view(t, b), *(x.view(t, b, -1) for x in rest))
 
     # -- acting entry (one frame + carried state) ----------------------------
     def _mix_step(self, tok: torch.Tensor, step_fn):

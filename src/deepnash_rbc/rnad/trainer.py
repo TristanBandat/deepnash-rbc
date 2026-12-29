@@ -223,22 +223,25 @@ class RNaDLearner:
                 with torch.no_grad():
                     _, sense_reg, move_reg = self._reg_fwd(obs)      # regularization
         else:
-            seq, valid, (rows, cols), heads, actions, behavior_logp, legals = (
+            # the nets return flat [N, *] outputs of the valid frames, the steps first
+            # in trajectory-step (glob) order, so everything below is identical to the
+            # resnet path. Behind them come the frames of openings, which are not trained.
+            seq, valid, _, heads, actions, behavior_logp, legals, index = (
                 self._to_device_seq(col)
             )
+            n = len(heads)
             with amp_ctx:
-                value, sense_logits, move_logits, *lost = self._fwd(seq, valid, **extra)  # [T,B,*]
-                judged = self.critic(seq, valid) if self.critic is not None else None
+                value, sense_logits, move_logits, *lost = self._fwd(
+                    seq, valid, index=index, **extra)
+                judged = (self.critic(seq, valid, index=index)
+                          if self.critic is not None else None)
                 with torch.no_grad():
-                    _, sense_reg, move_reg = self._reg_fwd(seq, valid)
-            # gather [T,B,*] back to flat [N,*] in trajectory-step (glob) order, so
-            # everything below is identical to the resnet path.
-            value = value[rows, cols]
-            sense_logits, move_logits = sense_logits[rows, cols], move_logits[rows, cols]
-            sense_reg, move_reg = sense_reg[rows, cols], move_reg[rows, cols]
-            lost = [x[rows, cols] for x in lost]
+                    _, sense_reg, move_reg = self._reg_fwd(seq, valid, index=index)
+            value, sense_logits, move_logits = value[:n], sense_logits[:n], move_logits[:n]
+            sense_reg, move_reg = sense_reg[:n], move_reg[:n]
+            lost = [x[:n] for x in lost]
             if judged is not None:
-                judged = [x[rows, cols] for x in judged]
+                judged = [x[:n] for x in judged]
         value = value.float()
         sense_logits, move_logits = sense_logits.float(), move_logits.float()
         sense_reg, move_reg = sense_reg.float(), move_reg.float()
@@ -413,10 +416,10 @@ class RNaDLearner:
         # temporal path: pad the per-step frames into left-aligned [Tmax, B, F, 8, 8]
         # sequences. The flat<->[Tmax,B] mapping (rows, cols) is built from
         # ``lengths`` exactly as _vtrace_fast does, so a step's forward output and
-        # its v-trace target land at the same position; the caller gathers the
-        # [Tmax,B,*] head outputs back to flat [N,*] via out = y[rows, cols].
-        # A trajectory's context frames (an opening) come first in its column: the
-        # mixer reads them, but no (row, col) points at their outputs.
+        # its v-trace target land at the same position. ``index`` holds the
+        # positions t * B + b of the valid frames, first those of the N steps.
+        # A trajectory's context frames (an opening) come first in its column, and
+        # last in ``index``: the mixer reads them, but their outputs are not used.
         device = self.device
         cur = col.cur.to(device, non_blocking=True).float()        # [N, F, 8, 8]
         lengths = col.lengths
@@ -434,16 +437,18 @@ class RNaDLearner:
         seq[rows, cols] = cur                                       # cur is in flat (glob) order
         valid = torch.zeros((Tmax, B), dtype=torch.bool, device=device)
         valid[rows, cols] = True
+        index = rows * B + cols
         if any(context):
             ctx = np.stack([f for t, k in zip(col.trajectories, context) for f in t.frames[:k]])
             ctx_rows = torch.from_numpy(np.concatenate([np.arange(k) for k in context])).to(device)
             ctx_cols = torch.from_numpy(np.repeat(np.arange(B), context)).to(device)
             seq[ctx_rows, ctx_cols] = torch.from_numpy(ctx).to(device).float()
             valid[ctx_rows, ctx_cols] = True
+            index = torch.cat([index, ctx_rows * B + ctx_cols])
         heads = col.heads.to(device)
         actions = col.actions.to(device)
         behavior_logp = col.behavior_logp.to(device)
-        return seq, valid, (rows, cols), heads, actions, behavior_logp, col.legals
+        return seq, valid, (rows, cols), heads, actions, behavior_logp, col.legals, index
 
     # -- losses + backward (shared by both paths) ----------------------------
     def _losses_and_backward(
