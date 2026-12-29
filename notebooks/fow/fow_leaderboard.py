@@ -950,9 +950,9 @@ def _(mo):
     ## Who beats whom?
 
     Points out of 100 games of the model on the **left** against the one **above**. Both
-    are sorted from best to worst, so blue belongs above the diagonal. A lone blue cell
-    below it is an opponent the weaker model happens to suit. From unfamiliar openings, runs
-    that also played the other 90 openings (`scripts/clearml_all_openings.py`) count with all
+    are sorted from best to worst. The **darker**, the more points, so dark cells belong above
+    the diagonal. A lone dark cell below it is an opponent the weaker model happens to suit.
+    From unfamiliar openings, runs that also played the other 90 openings (`scripts/clearml_all_openings.py`) count with all
     100; point at a cell for its number of games. The models from before the fix share one column.
     """)
     return
@@ -960,8 +960,7 @@ def _(mo):
 
 @app.cell
 def _(
-    BLUE, BOTS, NOTHING, ORANGE, Path, alt, board_pick, folder_input, info, json, mo, model_score, old,
-    pl, sides,
+    BOTS, NOTHING, Path, alt, board_pick, folder_input, info, json, mo, model_score, old, pl, sides,
 ):
     def show_pairs(names):
         """Points of every model against every other one."""
@@ -999,9 +998,10 @@ def _(
         return mo.ui.altair_chart((
             _base.mark_rect(stroke="white", strokeWidth=1).encode(
                 color=alt.Color("score:Q", legend=None, scale=alt.Scale(
-                    domain=[0, 50, 100], range=[ORANGE, "#efefef", BLUE], interpolate="rgb")))
-            + _base.mark_text(fontSize=10, color="#191919").encode(
-                text=alt.Text("score:Q", format=".0f"))
+                    domain=[0, 50, 100], range=["#fdeee4", "#f79a68", "#a83a06"], interpolate="rgb")))
+            + _base.mark_text(fontSize=10).encode(
+                text=alt.Text("score:Q", format=".0f"),
+                color=alt.condition("datum.score > 65", alt.value("white"), alt.value("#191919")))
         ).properties(width=alt.Step(26), height=alt.Step(22)), chart_selection=False)
 
     return (show_pairs,)
