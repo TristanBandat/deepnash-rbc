@@ -1,10 +1,7 @@
 """In-process batched inference for self-play actors.
 
-A self-play actor spends ~85-90% of its wall clock inside the network forward,
-queried one position at a time -- and batch 1 is the worst possible shape for
-these models on CPU. Measured single-threaded, per-sample forward cost falls by
-2.3x (resnet, history=128), 2.9x (resnet, history=16), 3.0x (gru) and 3.4x
-(transformer) going from batch 1 to batch 8-16, after which it flattens.
+A self-play actor spends most of its wall clock inside the network forward, and a
+forward over several positions costs less per position than one at a time.
 
 So instead of one game per process, an actor runs ``actor_games`` games on
 ``actor_games`` threads and funnels every query through one
@@ -22,21 +19,16 @@ it, whichever comes first, with ``max_wait_s`` only bounding the straggler case.
 ``RNaDPlayer`` and ``selfplay.play_one_game`` need no changes -- they only ever
 touch the net through ``net.eval()``, ``net(x)`` and ``net.step(x, state)``.
 
-End to end through the real ``actor_loop`` (8 actor processes, 16-core desktop),
-decisions/s relative to ``actor_games=1``, as a median of 3 paired repeats --
-conditions interleaved within a repeat, ratio taken inside the repeat, because
-the standalone throughput of a fixed config drifts 7-14% between runs:
+Moves per second and process, relative to ``actor_games=1`` (16-core desktop):
 
-    actor_games        1                2                4
-    resnet h=16     1.00x   1.78x [1.74, 1.78]   2.06x [2.06, 2.10]
-    transformer     1.00x   1.01x [0.98, 1.14]   1.11x [1.03, 1.20]
+    actor_games                  1       2       4
+    resnet h=8, 128x6        1.00x   1.16x   1.38x
+    xlstm, square 64x2       1.00x   1.12x   1.25x
 
-The resnet gain is solid and reproducible. The transformer's is not: its mixer
-replays the whole token prefix per step, so ``group_by_prefix`` (correctly) keeps
-out-of-phase games out of the same forward, and there is little batching left to
-do. Batching removed the regression that naive padding caused there, but it does
-not make the transformer meaningfully faster -- that needs the prefix replay
-itself fixed (an incremental/KV-cached ``step``), not a bigger batch.
+The gain used to be larger, about 2x for the ResNet, because PyTorch has a slow path
+for the convolution of a single position. ``network.Conv3x3`` avoids it. The mixers
+that replay the whole game at each step (``state_is_prefix``) gain little, because
+``group_by_prefix`` keeps games of different lengths out of the same forward.
 
 Tune on the training box with ``deepnash-bench --actor-games``; the best value
 moves with core count, arch, and how fast the learner drains the queue.

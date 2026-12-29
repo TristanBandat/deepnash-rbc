@@ -24,12 +24,39 @@ from .config import NetworkConfig, EncodingConfig, check_network
 from .encoding.moves import MOVE_PLANES, mirrored_planes
 
 
+class Conv3x3(nn.Conv2d):
+    """3x3 convolution of 8x8 maps, without bias.
+
+    A game on the CPU asks for one position at a time, and for a single one PyTorch does not
+    use its fast library (oneDNN). So it is called here directly, with the weights in the
+    library's own order, which are prepared again whenever the weights have changed."""
+
+    _prepared = (None, None)  # which weights, and those in oneDNN's order
+
+    def __init__(self, c_in: int, c_out: int):
+        super().__init__(c_in, c_out, 3, padding=1, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = self.weight
+        if (len(x) > 1 or x.device.type != "cpu" or torch.is_grad_enabled()
+                or w.dtype != torch.float32 or not torch.backends.mkldnn.is_available()):
+            return super().forward(x)
+        now = (w._version, w.data_ptr())
+        if self._prepared[0] != now:
+            self._prepared = (now, torch._C._nn.mkldnn_reorder_conv2d_weight(
+                w.detach().to_mkldnn(), (1, 1), (1, 1), (1, 1), 1, x.shape))
+        return torch.mkldnn_convolution(x, self._prepared[1], None, (1, 1), (1, 1), (1, 1), 1)
+
+    def __getstate__(self):  # a copy of the net prepares its own
+        return {k: v for k, v in self.__dict__.items() if k != "_prepared"}
+
+
 class ResidualBlock(nn.Module):
     def __init__(self, channels: int):
         super().__init__()
-        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
+        self.conv1 = Conv3x3(channels, channels)
         self.bn1 = nn.BatchNorm2d(channels)
-        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
+        self.conv2 = Conv3x3(channels, channels)
         self.bn2 = nn.BatchNorm2d(channels)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -161,9 +188,9 @@ class ResidualBlockGN(ResidualBlock):
 
     def __init__(self, channels: int):
         nn.Module.__init__(self)
-        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
+        self.conv1 = Conv3x3(channels, channels)
         self.bn1 = _group_norm(channels)
-        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
+        self.conv2 = Conv3x3(channels, channels)
         self.bn2 = _group_norm(channels)
 
 
@@ -528,7 +555,7 @@ class TemporalNet(nn.Module):
 
         # per-frame encoder (shared; applied to every frame independently)
         self.stem = nn.Sequential(
-            nn.Conv2d(f, c, 3, padding=1, bias=False),
+            Conv3x3(f, c),
             _group_norm(c),
             nn.ReLU(inplace=True),
         )

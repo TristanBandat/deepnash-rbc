@@ -196,3 +196,39 @@ def test_batcher_propagates_forward_errors():
     with batcher.slot(), pytest.raises(ValueError, match="boom"):
         BatchedNet(batcher)(torch.zeros(1, 4, 8, 8))
     batcher.stop()
+
+
+@pytest.mark.parametrize("arch", ["resnet", "lstm"])
+def test_single_positions_use_the_current_weights(arch):
+    """A single position goes through oneDNN with prepared weights (network.Conv3x3). They
+    must follow every change of the weights, and a copy of the net has its own."""
+    import copy
+
+    cfg = Config()
+    cfg.encoding.history = 1
+    cfg.network.arch, cfg.network.channels, cfg.network.blocks = arch, 16, 2
+    torch.manual_seed(0)
+    net = make_net(cfg.encoding, cfg.network).eval()
+    x = torch.randint(0, 2, (1, cfg.encoding.frame_channels, 8, 8)).float()
+
+    def outputs(net, x):
+        return net.step(x, None)[:3] if arch == "lstm" else net(x)
+
+    def check(net):
+        with torch.no_grad():
+            single = outputs(net, x)
+        want = outputs(net, x)  # with gradients, by PyTorch's own convolution
+        for a, b in zip(single, want):
+            torch.testing.assert_close(a, b.detach(), rtol=1e-4, atol=1e-5)
+        return single
+
+    first = check(net)
+    twin = copy.deepcopy(net)
+    net.load_state_dict({k: v * 1.5 if v.is_floating_point() else v
+                         for k, v in net.state_dict().items()})
+    assert not torch.allclose(check(net)[2], first[2], atol=1e-3)
+    opt = torch.optim.Adam(net.parameters(), lr=1e-2)
+    sum(y.square().sum() for y in outputs(net, x)).backward()
+    opt.step()
+    check(net)
+    assert torch.equal(check(twin)[2], first[2])
