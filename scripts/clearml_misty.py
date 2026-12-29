@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""The checkpoints of the second leaderboard against misty, as a ClearML task.
+"""The checkpoints and bots of the second leaderboard against misty, as a ClearML task.
 
     uv run --extra clearml python scripts/clearml_misty.py --queue cpu
 
 Every leaderboard task (scripts/clearml_leaderboard.py) queues one of these when it is
-done. It takes the same checkpoints and the same number of games per checkpoint, and
+done. It takes the same players and the same number of games per player, and
 plays only what is missing, so a new run costs only its own games. They are uploaded
 as ``leaderboard_fow_misty.jsonl``, also every ten minutes, and are not in the ratings.
 
@@ -70,11 +70,11 @@ def execute(task) -> None:
 
     field = store.field(C.VARIANT)
     selection = L.select(ladder, field, entered)
-    names = L.players_of(selection, [])
+    names = L.players_of(selection, B.BOTS)
     tasks = L.missing_games(names, rows, int(p["start_games"]), int(p["openings_per_pair"]),
                             B.n_openings(), B.MISTY)
     total = sum(len(g) for *_, g in tasks)
-    print(f"[misty] {len(selection)} runs, {len(names)} checkpoints, {total} games to "
+    print(f"[misty] {len(selection)} runs, {len(names)} players, {total} games to "
           f"play, {len(rows)} played")
     players = {B.MISTY: B.MISTY, **C.download(tasks, selection, field, work / "checkpoints")}
     B.play(tasks, players, rows, out, int(p["workers"]), float(p["threshold"]),

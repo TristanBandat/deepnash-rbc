@@ -18,7 +18,7 @@ same as a ClearML task after each gauntlet.
 
     uv run --group fow-bench python tools/leaderboard.py --misty
 
-plays the same checkpoints against misty instead, with the same number of games per
+plays the same checkpoints and bots against misty instead, with the same number of games per
 checkpoint. misty needs a second per move, so these games have their own file,
 results/leaderboard_fow_misty.jsonl, and are not in the ratings. On ClearML,
 scripts/clearml_misty.py plays them after each leaderboard task.
@@ -184,7 +184,7 @@ def main() -> None:
     selection = L.select(ladder, files, entered)
     names = L.players_of(selection, BOTS)
     if args.misty:
-        names, out = L.players_of(selection, []), args.results / MISTY_GAMES
+        out = args.results / MISTY_GAMES
         rows = T.read_rows(out) if out.exists() else []
     settings = {"start_games": args.start_games, "threshold": args.threshold,
                 "openings_per_pair": args.openings_per_pair}
