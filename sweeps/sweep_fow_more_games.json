@@ -1,0 +1,38 @@
+{
+  "_comment": "Does the learner profit from more new games per step? Until now self-play waited most of the time to hand over its games (fixed in async_train.GameInbox), so a step got 10 to 23 new trajectories (one side of a game each), and the buffer of 4096 held the games of the last 200 steps. Here 40 processes deliver as many as they can, at most 64 per step. The rest is the best recipe, so the controls are v0.139.0 (seed 0) and v0.141.0 (seed 1) at 40k steps, with 20 per step.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-more-games-40k-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "train.async_actors": 40,
+        "train.drain_per_cycle": 64
+      }
+    }
+  ]
+}

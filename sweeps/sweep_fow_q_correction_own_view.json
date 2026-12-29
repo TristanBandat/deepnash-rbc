@@ -1,5 +1,5 @@
 {
-  "_comment": "The best recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1) with the board turned to the player's own side. At 40k steps v0.139.0 (seed 0) scored 59.4 [54.1, 64.8] and 60.5 [55.8, 65.2] of 100 against v0.134.2 and v0.136.0, the two seeds without it. A second seed for 40k steps, and at night v0.139.0 on to 120k steps. Controls: v0.134.2 and v0.136.0 at the same step.",
+  "_comment": "The best recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1) with the board turned to the player's own side. At 40k steps v0.139.0 (seed 0) scored 59.4 [54.1, 64.8] and 60.5 [55.8, 65.2] of 100 against v0.134.2 and v0.136.0, the two seeds without it. A second seed for 40k steps, and at night v0.139.0 on to 120k steps. Controls: v0.134.2 and v0.136.0 at the same step. The 120k run keeps the 20 new games per step of its first 40k steps (train.drain_per_cycle).",
   "runs": [
     {
       "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-40k-s1",
@@ -36,7 +36,9 @@
       "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-s0-120k",
       "resume": "v0.139.0",
       "overrides": {
-        "train.total_iters": 120000
+        "train.total_iters": 120000,
+        "train.async_actors": 40,
+        "train.drain_per_cycle": 20
       }
     }
   ]
