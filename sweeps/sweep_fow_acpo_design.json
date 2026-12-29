@@ -1,8 +1,40 @@
 {
-  "_comment": "Which design of the corrected xLSTM (network.aligned_moves) learns most in pure self-play? Earlier answers came from networks that read the move scores from the wrong square. Every run changes one thing against v0.133.0 and v0.134.0, the controls at the same step: one memory for the whole board (flatten) instead of one per square, 8 instead of 4 encoder blocks, more weight on the value estimate (c_clip 0.3), a memory twice as wide per square, and an LSTM instead of the xLSTM. 80k steps, since v0.133.0 did not improve after that. max_batch_frames only splits the batch for memory and does not change the gradient. One seed each: a clear lead gets a second seed before it counts.",
+  "_comment": "What still helps on top of the full recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1, network.own_view)? 40k steps, compared with v0.139.0 (seed 0) and v0.141.0 (seed 1) at the same step. Each run changes one thing: c_clip 0.3, which gained a little without own_view (v0.142.0), one memory for the whole board instead of one per square (flatten), squares of 128 instead of 64, or an LSTM instead of the xLSTM. One seed each: a clear lead gets a second seed, or a longer run at night, before it counts.",
   "runs": [
     {
-      "name": "fow-xlstm-flat-aligned-s0",
+      "name": "fow-xlstm-mixed-sq64-acpo-cclip03-40k-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "rnad.c_clip": 0.3
+      }
+    },
+    {
+      "name": "fow-xlstm-flat-acpo-40k-s0",
       "overrides": {
         "encoding.variant": "fow",
         "encoding.history": 1,
@@ -21,73 +53,19 @@
         "network.xlstm_slstm_backend": "cuda",
         "rnad.lr": 0.0001,
         "rnad.eta": 0.5,
-        "train.total_iters": 80000,
-        "train.max_batch_frames": 6000,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
         "train.checkpoint_every": 5000,
         "train.progress": false,
-        "network.aligned_moves": true,
-        "train.seed": 0
-      }
-    },
-    {
-      "name": "fow-xlstm-mixed-sq64-enc8-aligned-s0",
-      "overrides": {
-        "encoding.variant": "fow",
-        "encoding.history": 1,
-        "network.arch": "xlstm",
-        "network.token": "square",
-        "network.square_dim": 64,
-        "network.mixer_layers": 2,
-        "network.mixer_dim": 128,
-        "network.enc_blocks": 8,
-        "network.channels": 128,
-        "network.nhead": 4,
-        "network.xlstm_slstm_at": [
-          1
-        ],
-        "network.xlstm_step": "recurrent",
-        "network.xlstm_slstm_backend": "cuda",
-        "rnad.lr": 0.0001,
-        "rnad.eta": 0.5,
-        "train.total_iters": 80000,
-        "train.max_batch_frames": 4000,
-        "train.checkpoint_every": 5000,
-        "train.progress": false,
-        "network.aligned_moves": true,
-        "train.seed": 0
-      }
-    },
-    {
-      "name": "fow-xlstm-mixed-sq64-aligned-cclip03-s0",
-      "overrides": {
-        "encoding.variant": "fow",
-        "encoding.history": 1,
-        "network.arch": "xlstm",
-        "network.token": "square",
-        "network.square_dim": 64,
-        "network.mixer_layers": 2,
-        "network.mixer_dim": 128,
-        "network.enc_blocks": 4,
-        "network.channels": 128,
-        "network.nhead": 4,
-        "network.xlstm_slstm_at": [
-          1
-        ],
-        "network.xlstm_step": "recurrent",
-        "network.xlstm_slstm_backend": "cuda",
-        "rnad.lr": 0.0001,
-        "rnad.eta": 0.5,
-        "train.total_iters": 80000,
-        "train.max_batch_frames": 6000,
-        "train.checkpoint_every": 5000,
-        "train.progress": false,
-        "network.aligned_moves": true,
         "train.seed": 0,
-        "rnad.c_clip": 0.3
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true
       }
     },
     {
-      "name": "fow-xlstm-mixed-sq128-aligned-s0",
+      "name": "fow-xlstm-mixed-sq128-acpo-40k-s0",
       "overrides": {
         "encoding.variant": "fow",
         "encoding.history": 1,
@@ -106,16 +84,19 @@
         "network.xlstm_slstm_backend": "cuda",
         "rnad.lr": 0.0001,
         "rnad.eta": 0.5,
-        "train.total_iters": 80000,
-        "train.max_batch_frames": 4000,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 2000,
+        "train.total_iters": 40000,
         "train.checkpoint_every": 5000,
         "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
-        "train.seed": 0
+        "network.own_view": true
       }
     },
     {
-      "name": "fow-lstm-sq64-aligned-s0",
+      "name": "fow-lstm-sq64-acpo-40k-s0",
       "overrides": {
         "encoding.variant": "fow",
         "encoding.history": 1,
@@ -134,12 +115,15 @@
         "network.xlstm_slstm_backend": "cuda",
         "rnad.lr": 0.0001,
         "rnad.eta": 0.5,
-        "train.total_iters": 80000,
-        "train.max_batch_frames": 6000,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
         "train.checkpoint_every": 5000,
         "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
-        "train.seed": 0
+        "network.own_view": true
       }
     }
   ]
