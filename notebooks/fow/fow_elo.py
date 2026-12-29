@@ -647,8 +647,8 @@ def _(mo):
     mo.md("""
     ## Who beats whom
 
-    Score of the row's run against the column's, over all their checkpoints. The
-    **darker**, the higher the score, with most of the change between 30% and 70%. A dot marks a
+    Points out of 100 games of the row's run against the column's, over all their checkpoints. The
+    **darker**, the more points, with most of the change between 30 and 70. A dot in the corner marks a
     short repeat, as defined under *What if*. Empty means
     they never met, because a new run only plays the strongest others. **Click a field**
     for the games behind it, they open in the corner of the window. This map always shows all games, also those left out above.
@@ -681,7 +681,7 @@ def _(alt, full, mo, pl, results, set_pair, sides):
               axis=alt.Axis(labelLimit=300)),
     )
     _map = _base.mark_rect(cursor="pointer").encode(
-        color=alt.Color("share:Q", title="score", legend=alt.Legend(format="%"),
+        color=alt.Color("share:Q", title="score", legend=None,
                         scale=alt.Scale(domain=[0, 0.3, 0.5, 0.7, 1],
                                         range=["#fdeee4", "#fbdac5", "#f79a68", "#c4531a", "#a03504"])),
         stroke=alt.condition(_pick, alt.value("#0b0b0b"), alt.value(None)),
@@ -690,9 +690,11 @@ def _(alt, full, mo, pl, results, set_pair, sides):
                  alt.Tooltip("share:Q", title="score", format=".0%"),
                  alt.Tooltip("games:Q"), alt.Tooltip("repeat:N", title="short repeat")],
     ).add_params(_pick)
-    _marks = _base.transform_filter("datum.repeat").mark_circle(
-        size=22, opacity=1, tooltip=None).encode(
-        color=alt.condition("datum.share > 0.65", alt.value("white"), alt.value("#0b0b0b")))
+    _ink = alt.condition("datum.share > 0.65", alt.value("white"), alt.value("#191919"))
+    _points = _base.mark_text(fontSize=10, tooltip=None).transform_calculate(
+        points="round(100 * datum.share)").encode(text="points:Q", color=_ink)
+    _marks = _base.transform_filter("datum.repeat").mark_text(
+        text="●", fontSize=6, dx=9, dy=-7, tooltip=None).encode(color=_ink)
 
     def _clicked(_value):
         _pair = (heat_chart.selections.get("pick") or {}).get("pair")
@@ -700,7 +702,7 @@ def _(alt, full, mo, pl, results, set_pair, sides):
             set_pair(_pair[0])
 
     heat_chart = mo.ui.altair_chart(
-        alt.layer(_map, _marks).properties(width=alt.Step(22), height=alt.Step(20)),
+        alt.layer(_map, _points, _marks).properties(width=alt.Step(26), height=alt.Step(22)),
         chart_selection=False, legend_selection=False, on_change=_clicked)
     heat_chart
     return
