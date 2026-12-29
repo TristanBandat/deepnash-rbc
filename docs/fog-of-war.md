@@ -1,12 +1,12 @@
 # Fog of War
 
 The same agent can be trained on Fog of War chess, as played on Chess.com. This part
-is newer than the thesis and still being worked on. More than 60 models have been trained
-and rated, but none is recommended yet.
+is newer than the thesis and still being worked on. The strongest model so far is v0.136.0
+at 120,000 steps, an xLSTM with the [recommended settings](#recommended-settings) except the
+last one.
 
 ```sh
-uv run deepnash-train-async --variant fow --arch gru --set network.aligned_moves=true
-uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow_resnet.json --dry-run
+uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow_acpo_design.json --dry-run
 uv run python tools/tournament.py --variant fow --dry-run
 uv run deepnash-stockfish-eval -c CHECKPOINT --mq-opponent attacker stockfish
 ```
@@ -17,6 +17,27 @@ uv run deepnash-stockfish-eval -c CHECKPOINT --mq-opponent attacker stockfish
     `--set network.aligned_moves=true` corrects that. It is off by default only so that
     older checkpoints keep playing as they were trained, and the results of the earlier
     sweeps below were measured without it.
+
+## Recommended settings
+
+Four settings make up the recipe. All are off by default, so switch them on in new runs:
+
+| Setting | What it does | Gain in direct games at 40,000 steps |
+|---|---|---|
+| `network.aligned_moves` true | Reads each move's score at the square it starts from | 86 of 100 against the same model without it (at 120,000 steps), two seeds |
+| `rnad.q_critic` true | A second network scores every legal move, only in training | 59 of 100, one seed |
+| `rnad.q_correction` 1.0 | How the played move turned out corrects those scores | 82 of 100, one seed |
+| `network.own_view` true | Turns the board to the player's own side | 58 to 63 of 100, two seeds |
+
+Each row is compared with the settings of the rows above it. The second network makes a
+learner step take about twice as long, and it needs a smaller `train.max_batch_frames`.
+
+The network is an xLSTM with a memory of width 64 for every square
+(`network.token` `square`). With the first three settings, the ResNet scores 25 to 31 of 100
+against it after as many steps, but trains 3.3 times as fast. A deeper encoder (8 instead of
+4 blocks) brought nothing at 40,000 steps. The [learning rule](algorithm.md) page explains the
+second network, and [Evaluation](evaluation.md#names-of-the-models) the letters `[acpo]` that
+stand for these settings in the model names.
 
 ## Sweeps
 

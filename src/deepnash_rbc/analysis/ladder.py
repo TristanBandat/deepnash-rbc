@@ -87,6 +87,3 @@ class TunableTroutBot(TroutBot):
 
 def make_ladder_opponent(skill_level: int) -> TunableTroutBot:
     return TunableTroutBot(skill_level=skill_level)
-
-
-DEFAULT_LEVELS: List[int] = [0, 3, 5, 10, 15, 20]

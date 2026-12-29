@@ -34,7 +34,6 @@ _PLAYER = re.compile(r"(v\d+\.\d+\.\d+)_(\d+)")
 # the king is worth more than anything it could be traded for
 _VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5,
           chess.QUEEN: 9, chess.KING: 100}
-PIECE = 3  # a "piece" below is anything worth this much or more, but not the king
 
 
 def run_of(player: str) -> str:

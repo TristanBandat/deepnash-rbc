@@ -280,36 +280,6 @@ def download_archive(
     return dest
 
 
-def iter_archive(
-    zip_path: Path = DEFAULT_ARCHIVE,
-    limit: Optional[int] = None,
-    sample: Optional[int] = None,
-    seed: int = 0,
-):
-    """Yield ``(game_id, history_dict)`` for games in the archive zip.
-
-    Reads members directly from the zip -- no extraction of the ~800k files.
-    ``sample`` draws a random subset (reproducible via ``seed``); ``limit``
-    takes the first N. Each ``history_dict`` is the raw reconchess
-    ``GameHistory`` JSON (keys ``taken_moves``, ``requested_moves``,
-    ``capture_squares``, ``winner_color``, ``win_reason``, ``white_name`` ...).
-    """
-    import random
-    import zipfile
-
-    with zipfile.ZipFile(zip_path) as zf:
-        names = [n for n in zf.namelist() if n.endswith(".json")]
-        if sample is not None and sample < len(names):
-            names = random.Random(seed).sample(names, sample)
-        if limit is not None:
-            names = names[:limit]
-        for name in names:
-            stem = name.rsplit("/", 1)[-1][:-5]  # drop dir + ".json"
-            gid = int(stem) if stem.isdigit() else None
-            with zf.open(name) as fh:
-                yield gid, json.load(fh)
-
-
 def _archive_row(name: str, raw: bytes) -> dict:
     """Flatten one archived GameHistory JSON into a flat stats row."""
     h = _fast_json.loads(raw)

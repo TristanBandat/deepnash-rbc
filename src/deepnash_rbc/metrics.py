@@ -19,7 +19,6 @@ import os
 import time
 from typing import Dict
 
-import torch
 
 
 class GameStats:
@@ -159,15 +158,3 @@ def resume_metrics(path: str, step: int) -> float:
         if truncate_at is not None and truncate_at < size:
             f.truncate(truncate_at)
     return wall
-
-
-def masked_entropy(logits: torch.Tensor, legal_mask: torch.Tensor) -> torch.Tensor:
-    """Mean Shannon entropy (nats) of the masked policy over a batch of decisions.
-    Falling entropy = the policy is sharpening; near-zero very early can signal the
-    logit-runaway / collapse that the NeuRD threshold is meant to prevent."""
-    neg_inf = torch.finfo(logits.dtype).min
-    masked = torch.where(legal_mask, logits, torch.full_like(logits, neg_inf))
-    logp = torch.log_softmax(masked, dim=-1)
-    p = logp.exp()
-    ent = -(p * logp).masked_fill(~legal_mask, 0.0).sum(dim=-1)
-    return ent.mean()

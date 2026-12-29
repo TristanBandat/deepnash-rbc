@@ -100,12 +100,10 @@ class RNaDPlayer(PolicyMixin, Player):
         self._init_policy(net, device, ObservationEncoder(history=history), sample,
                           sample_threshold)
         self.color = chess.WHITE
-        self._last_requested: Optional[chess.Move] = None
         # Optional, off by default (zero cost to training/self-play): maintain a
         # constructed naive belief board for offline Stockfish cost-of-info
         # analysis. belief_fens[i] is the believed position at the i-th move
         # decision, aligned 1:1 with GameHistory.turns(color). See analysis/.
-        self._track_belief = track_belief
         self.belief = None
         self.belief_fens: List[str] = []
         if track_belief:
@@ -157,7 +155,6 @@ class RNaDPlayer(PolicyMixin, Player):
         action, logp = self._sample_from(move_logits, legal)
         self._record(MOVE, legal, action, logp)
         mv = index_to_move.get(int(action), None)  # None => pass
-        self._last_requested = mv
         return mv
 
     def handle_move_result(self, requested_move: Optional[chess.Move], taken_move: Optional[chess.Move],

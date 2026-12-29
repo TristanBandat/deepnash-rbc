@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, Optional, Sequence
 
 from ..checkpoints import checkpoint_variant
-from .elo import AnchoredFit, anchored_elo, bradley_terry, delta_se, score_to_elo, wilson_ci
+from .elo import AnchoredFit, anchored_elo, delta_se, score_to_elo, wilson_ci
 
 BASELINES = ("random", "attacker", "trout", "mht", "strangefish2")
 
@@ -222,21 +222,6 @@ def anchor_pool(
     if top is not None:
         rows = rows[:top]
     return [r["player"] for r in rows]
-
-
-def ladder_elo_from_games(path: str | os.PathLike, names: Sequence[str]) -> dict[str, float]:
-    """Refit anchor Elo from the raw ladder JSONL (fallback when no rendered
-    leaderboard exists). Streams the file -- it is ~100 MB."""
-    keep = set(names)
-    rows = []
-    with open(path) as fh:
-        for line in fh:
-            if not line.strip():
-                continue
-            r = json.loads(line)
-            if r.get("white") in keep and r.get("black") in keep:
-                rows.append(r)
-    return bradley_terry(rows, list(names))
 
 
 # ----------------------------------------------------------------- schedule
