@@ -5,7 +5,7 @@
 """Elo of the Fog of War runs across their checkpoints.
 
 Rates every player in ``results/tournament_fow.jsonl`` together, so all runs are on
-the same, latest ladder, anchored at random = 0. Runs of the same model with different
+the same, latest ladder, anchored at attacker = 0. Runs of the same model with different
 seeds are grouped: one large chart compares the models, one chart per picked group
 (such as xLSTM square) compares its variants, and one small chart per model with the
 corrected move output shows its seeds. Clicking a graph opens a card with the model's seeds
@@ -38,7 +38,7 @@ def _():
     import torch
     from elo_chart import EloChart
     from fow_board import FowBoard
-    from fow_models import BASELINES, CORRECTED, describe
+    from fow_models import ARCHIVE, BASELINES, CORRECTED, describe
 
     from deepnash_rbc.analysis.elo import bradley_terry
     from deepnash_rbc.fow.opponents import make_fow_opponent
@@ -48,8 +48,8 @@ def _():
 
     ROOT = Path(__file__).resolve().parents[2]
     return (
-        BASELINES, CORRECTED, Counter, EloChart, FowBoard, FowPlayer, FowSession, ROOT,
-        SimpleNamespace, alt, bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
+        ARCHIVE, BASELINES, CORRECTED, Counter, EloChart, FowBoard, FowPlayer, FowSession, Path,
+        ROOT, SimpleNamespace, alt, bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
     )
 
 
@@ -59,7 +59,7 @@ def _(mo):
     # Fog of War: Elo across training
 
     Each point is a saved checkpoint, rated against the whole ladder with
-    **random = 0**. The band is ±1σ from the number of games only. It does not cover
+    **attacker = 0**. The band is ±1σ from the number of games only. It does not cover
     the spread between seeds, or a run that has one opponent's opening memorised, and
     both can move a rating by more than the band.
     """)
@@ -84,6 +84,10 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
         checkpoint, ``runs`` one per version and ``models`` one per model."""
         played = Counter(r[side] for r in games for side in ("white", "black"))
         elo = bradley_terry(games, sorted(played))
+        # Against random nearly every game is won, so the distance to it says little and
+        # changes with the field. Attacker is in every gauntlet and close to the models.
+        zero = elo.get("attacker", 0.0)
+        elo = {player: value - zero for player, value in elo.items()}
         rows = []
         for player, n in played.items():
             m = re.fullmatch(r"(v(\d+)\.(\d+)\.(\d+))_(\d+)", player)
@@ -137,11 +141,19 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
 
 
 @app.cell
-def _(games_input, json, rate):
-    with open(games_input.value) as _f:
-        all_games = [_r for _r in map(json.loads, _f) if _r["winner"] != "error"]
+def _(ARCHIVE, Path, games_input, json, rate):
+    def read_games(path):
+        with open(path) as f:
+            return [r for r in map(json.loads, f) if r["winner"] != "error"]
+
+    all_games = read_games(games_input.value)
     full = rate(all_games)
-    return all_games, full
+    # The models from before the fix have a ladder of their own.
+    _path = Path(games_input.value)
+    _path = _path.parent / ARCHIVE / _path.name
+    before_games = read_games(_path) if _path.exists() else []
+    before = rate(before_games) if before_games else None
+    return all_games, before, before_games, full
 
 
 @app.cell
@@ -150,21 +162,21 @@ def _(all_games, pl):
         """``v0.97.0_10000`` -> ``v0.97.0``; baselines are their own run."""
         return player.rsplit("_", 1)[0] if player[0] == "v" else player
 
-    # Every game twice, once from each side.
-    sides = pl.DataFrame([
-        {
-            "player": _r[_me], "opponent": _r[_you], "color": _me,
-            "score": 0.5 if _r["winner"] == "draw" else float(_r["winner"] == _me),
-            "plies": _r["turns"], "game": _i,
-        }
-        for _i, _r in enumerate(all_games)
-        for _me, _you in (("white", "black"), ("black", "white"))
-    ]).with_columns(
-        pl.col("player").replace_strict({_p: run_of(_p) for _r in all_games
-                                         for _p in (_r["white"], _r["black"])}).alias("run"),
-        pl.col("opponent").replace_strict({_p: run_of(_p) for _r in all_games
-                                           for _p in (_r["white"], _r["black"])}).alias("rival"),
-    )
+    def both_sides(games):
+        """Every game twice, once from each side."""
+        runs = {p: run_of(p) for r in games for p in (r["white"], r["black"])}
+        return pl.DataFrame([
+            {
+                "player": r[me], "opponent": r[you], "color": me,
+                "score": 0.5 if r["winner"] == "draw" else float(r["winner"] == me),
+                "plies": r["turns"], "game": i,
+            }
+            for i, r in enumerate(games)
+            for me, you in (("white", "black"), ("black", "white"))
+        ]).with_columns(pl.col("player").replace_strict(runs).alias("run"),
+                        pl.col("opponent").replace_strict(runs).alias("rival"))
+
+    sides = both_sides(all_games)
 
     def results(frame, *by):
         """Score per group and colour. ``repeat``: at least 90% of the games had the same
@@ -183,7 +195,7 @@ def _(all_games, pl):
             .drop("_same")
         )
 
-    return results, run_of, sides
+    return both_sides, results, run_of, sides
 
 
 @app.cell
@@ -285,13 +297,15 @@ def _():
 
 @app.cell
 def _(ladder):
-    # The same axes everywhere, so the charts can be compared by eye.
-    xmax = ladder["step"].max()
-    ylim = (
-        (ladder["elo"] - ladder["se"]).min() // 50 * 50,
-        (ladder["elo"] + ladder["se"]).max() // 50 * 50 + 100,
-    )
-    return xmax, ylim
+    def axes(ladder):
+        """The same axes for all charts of a ladder, so they can be compared by eye."""
+        return ladder["step"].max(), (
+            (ladder["elo"] - ladder["se"]).min() // 50 * 50,
+            (ladder["elo"] + ladder["se"]).max() // 50 * 50 + 100,
+        )
+
+    xmax, ylim = axes(ladder)
+    return axes, xmax, ylim
 
 
 @app.cell
@@ -339,15 +353,18 @@ def _():
 
 @app.cell
 def _(ladder, pl):
-    # Mean over the seeds, only at the checkpoints that every seed of the model has.
-    mean_curves = (
-        ladder.with_columns(pl.col("version").n_unique().over("model").alias("seeds"))
-        .group_by("model", "seeds", "step")
-        .agg(pl.col("elo").mean(), pl.len().alias("n"))
-        .filter(pl.col("n") == pl.col("seeds"))
-        .sort("model", "step")
-    )
-    return (mean_curves,)
+    def mean_of_seeds(ladder):
+        """Mean over the seeds, only at the checkpoints that every seed of the model has."""
+        return (
+            ladder.with_columns(pl.col("version").n_unique().over("model").alias("seeds"))
+            .group_by("model", "seeds", "step")
+            .agg(pl.col("elo").mean(), pl.len().alias("n"))
+            .filter(pl.col("n") == pl.col("seeds"))
+            .sort("model", "step")
+        )
+
+    mean_curves = mean_of_seeds(ladder)
+    return mean_curves, mean_of_seeds
 
 
 @app.cell
@@ -404,7 +421,7 @@ def _(
         "width": 920, "height": 600, "xmax": xmax * 1.02, "ylim": list(ylim),
         "xticks": list(range(0, xmax + 1, 10000)),
         "yticks": list(range(int(-(-ylim[0] // 100) * 100), int(ylim[1]) + 1, 100)),
-        "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (random = 0)",
+        "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (attacker = 0)",
         "highlight": True,
         "refs": [{"y": _e, "label": f"{_b} {_e:.0f}"} for _b, _e in baselines.items()],
         "lines": _grey + _seeds + _means,
@@ -416,12 +433,25 @@ def _(
 
 
 @app.cell
-def _(ROOT, close_card, get_card, json, ladder, mo, models, pl, runs, sides):
+def _(
+    ROOT, SimpleNamespace, axes, baselines, before, before_games, both_sides, close_card, get_card,
+    json, ladder, mean_curves, mean_of_seeds, mo, models, pl, runs, sides, xmax, ylim,
+):
+    # What the charts and cards of a ladder need: this one, and the one from before the fix.
+    now = SimpleNamespace(ladder=ladder, runs=runs, models=models, sides=sides,
+                          baselines=baselines, means=mean_curves, axes=(xmax, ylim))
+    then = before and SimpleNamespace(
+        ladder=before.ladder, runs=before.runs, models=before.models,
+        sides=both_sides(before_games), baselines=before.baselines,
+        means=mean_of_seeds(before.ladder), axes=axes(before.ladder))
+
     def card_at(place):
         """The model card, if it was opened here."""
         if get_card() is None or get_card()[0] != place:
             return None
         player = get_card()[1]
+        source = then if place.startswith("then ") else now
+        ladder, runs, models, sides = source.ladder, source.runs, source.models, source.sides
         row = ladder.filter(pl.col("player") == player)
         if row.is_empty():
             return mo.md(f"**{player}** is left out by *What if*.")
@@ -504,7 +534,7 @@ def _(ROOT, close_card, get_card, json, ladder, mo, models, pl, runs, sides):
         return mo.Html('<div style="display: flex; flex-wrap: wrap; gap: 12px; '
                        f'align-items: flex-start">{"".join(parts)}</div>')
 
-    return (beside,)
+    return beside, now, then
 
 
 @app.cell
@@ -718,14 +748,14 @@ def _(mo):
     ## Models by group
 
     Up to v0.132 the networks read nearly every move's score from the wrong square. Models
-    **after the fix** (*+aligned*) and **before the fix** are therefore apart. Pick the groups
+    **after the fix** (*+aligned*) and **before the fix** are therefore apart, and only the first
+    are in the rest of this notebook. Pick the groups
     to show; a group is a network and how the board is turned into tokens for its mixer
     (mean, flatten or square, the CNNs have none).
 
     The **large chart** of a group compares its variants: the thick dashed line is
     the mean over the seeds, the thin lines are the seeds. A model with one seed has a thick
-    solid line. After the fix, the plain model from before is
-    the first line, for comparison, and a **small chart** per model shows its seeds with their
+    solid line. After the fix, a **small chart** per model shows its seeds with their
     ±1σ bands. The large point is the peak, the dashed lines are stockfish and attacker.
 
     In the names, *enc8* means 8 encoder blocks instead of 4, and *+openings* that half of
@@ -784,11 +814,10 @@ def _(CORRECTED, PALETTE, baselines, clickable, ladder, models, pl, runs, tip, x
 
 
 @app.cell
-def _(
-    BASELINES, PALETTE, baselines, clickable, ladder, mean_curves, models, pl, tip, xmax, ylim,
-):
-    def variants_graph(group, names, place):
+def _(BASELINES, CORRECTED, PALETTE, clickable, now, pl, then, tip):
+    def variants_graph(group, names, place, source):
         """All models of a group in one chart, one colour each, oldest first."""
+        ladder, models, (xmax, ylim) = source.ladder, source.models, source.axes
         seeds, means, dots, legend = [], [], [], []
         for name, color in zip(names, PALETTE):
             for _, run in ladder.filter(pl.col("model") == name).group_by(
@@ -797,7 +826,7 @@ def _(
                               "points": run.select("step", "elo").rows()})
                 dots += [{"x": r["step"], "y": r["elo"], "r": 3, "model": name, "color": color,
                           "player": r["player"], "tip": tip(r)} for r in run.iter_rows(named=True)]
-            mean = mean_curves.filter(pl.col("model") == name)
+            mean = source.means.filter(pl.col("model") == name)
             row = models.filter(pl.col("model") == name).row(0, named=True)
             means.append({"model": name, "color": color, "width": 3, "opacity": 1,
                           "dashed": row["seeds"] > 1,
@@ -809,47 +838,59 @@ def _(
             "title": f"{group}: variants", "width": 920, "height": 440, "xmax": xmax * 1.02,
             "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 10000)),
             "yticks": list(range(int(-(-ylim[0] // 200) * 200), int(ylim[1]) + 1, 200)),
-            "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (random = 0)",
+            "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (attacker = 0)",
             "highlight": True,
-            "refs": [{"y": elo, "label": f"{b} {elo:.0f}"} for b, elo in baselines.items()],
+            "refs": [{"y": elo, "label": f"{b} {elo:.0f}"}
+                     for b, elo in source.baselines.items()],
             "lines": seeds + [m for m in means if m["points"]], "dots": dots, "legend": legend,
         }, place)
 
-    def charts(group, names):
-        """The group's variants, in more than one chart if the palette's 8 colours are not
+    def charts(source, corrected, prefix=""):
+        """Per group its variants, in more than one chart if the palette's 8 colours are not
         enough. A group with a model to measure against has it first in every chart."""
-        base = [b for b in [BASELINES.get(group)] if b in known]
-        size = len(PALETTE) - len(base)
-        parts = [base + names[i:i + size] for i in range(0, len(names), size)]
-        return [variants_graph(group, part, f"{group} {i}") for i, part in enumerate(parts)]
+        known, out = set(source.models["model"]), {}
+        for (group,), part in source.models.sort("order").group_by("group", maintain_order=True):
+            if group.endswith(CORRECTED) != corrected:
+                continue
+            names = part["model"].to_list()
+            base = [b for b in [BASELINES.get(group)] if b in known]
+            size = len(PALETTE) - len(base)
+            parts = [base + names[i:i + size] for i in range(0, len(names), size)]
+            out[group] = [variants_graph(group, names, f"{prefix}{group} {i}", source)
+                          for i, names in enumerate(parts)]
+        return out
 
-    known = set(models["model"])
-    variant_graphs = {
-        g: charts(g, part["model"].to_list())
-        for (g,), part in models.sort("order").group_by("group", maintain_order=True)
-    }
-    return (variant_graphs,)
+    variant_graphs = charts(now, True)
+    then_graphs = charts(then, False, "then ") if then else {}
+    return then_graphs, variant_graphs
 
 
 @app.cell
-def _(CORRECTED, full, mo):
+def _(CORRECTED, before, full, mo):
     # From the full ladder, so that "what if" does not reset the picks.
-    def group_picker(corrected, picked):
+    def group_picker(rated, corrected, picked):
         sizes = {}
-        for r in full.models.sort("order").iter_rows(named=True):
+        for r in rated.models.sort("order").iter_rows(named=True):
             if r["group"].endswith(CORRECTED) == corrected:
                 sizes[r["group"]] = sizes.get(r["group"], 0) + 1
         options = {f"{g}  ({n} model{'s' if n > 1 else ''})": g for g, n in sizes.items()}
         return mo.ui.multiselect(options=options, value=list(options) if picked else [],
                                  label="groups", full_width=True)
 
-    after_picker = group_picker(corrected=True, picked=True)
-    before_picker = group_picker(corrected=False, picked=False)
+    after_picker = group_picker(full, corrected=True, picked=True)
+    before_picker = group_picker(before, corrected=False, picked=False) if before else None
     return after_picker, before_picker
 
 
 @app.cell
-def _(beside, mo, models, pl, small_graphs, variant_graphs):
+def _(beside, mo, models, pl, small_graphs, then_graphs, variant_graphs):
+    def show_then(groups):
+        """The variants of each group from before the fix."""
+        return mo.vstack([
+            part for group in groups for part in (mo.md(f"#### {group}"), *(
+                beside([graph], [f"then {group} {i}"])
+                for i, graph in enumerate(then_graphs[group])))])
+
     def show_groups(groups, columns=3):
         """Per group its variants in one graph, then one per model that has its own."""
         parts = []
@@ -866,7 +907,7 @@ def _(beside, mo, models, pl, small_graphs, variant_graphs):
                 parts.append(beside([small_graphs[n] for n in row], row))
         return mo.vstack(parts)
 
-    return (show_groups,)
+    return show_groups, show_then
 
 
 @app.cell
@@ -886,13 +927,21 @@ def _(after_picker, show_groups):
 
 @app.cell
 def _(before_picker, mo):
-    mo.vstack([mo.md("### Before the fix"), before_picker])
+    mo.vstack([
+        mo.md("""
+        ### Before the fix
+
+        These models have a ladder of their own, which is complete. It is also anchored at
+        attacker = 0, but the opponents differ, so compare it with the one above only roughly.
+        """),
+        before_picker if before_picker is not None else mo.md("No results found."),
+    ])
     return
 
 
 @app.cell
-def _(before_picker, show_groups):
-    show_groups(before_picker.value)
+def _(before_picker, show_then):
+    show_then(before_picker.value if before_picker is not None else [])
     return
 
 

@@ -22,9 +22,11 @@ CORRECTED = ", corrected"
 # Groups that only make sense next to a model from another group: that model.
 BASELINES = {
     "CNN, training settings": "CNN H8 η0.5",
-    "CNN" + CORRECTED: "CNN H8 η0.5",
-    "xLSTM square" + CORRECTED: "xLSTM square 64",
 }
+
+# The results of the models from before the fix. They are complete: those models have left
+# the ladder and the leaderboard, which started again with the fixed ones on 29.12.2026.
+ARCHIVE = "before_fix"
 
 
 def describe(version: str) -> Model:

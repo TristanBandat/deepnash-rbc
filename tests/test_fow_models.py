@@ -57,4 +57,4 @@ def test_the_played_result_sets_critic_runs_apart(name_of):
     played = name_of(network__aligned_moves=True, rnad__q_critic=True, rnad__q_correction=1.0)
     assert plain.name != played.name
     assert plain.group == played.group == "xLSTM square, corrected"
-    assert fow_models.BASELINES[played.group] == name_of().name
+    assert name_of().group == "xLSTM square"

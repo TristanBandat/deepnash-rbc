@@ -26,22 +26,22 @@ def _():
     import altair as alt
     import marimo as mo
     import polars as pl
-    from fow_models import CORRECTED, describe
+    from fow_models import ARCHIVE, CORRECTED, describe
 
     ROOT = Path(__file__).resolve().parents[2]
     BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
     GREY, INK = "#d3d2cc", "#52514e"
-    BOTS = ["random", "attacker", "stockfish"]
+    BOTS = ["random", "attacker", "stockfish", "misty"]
     # what a model is, in words; the order is the order of the colours
     CNN, MEAN, SQUARES = ("CNN, sees past boards", "LSTM / xLSTM, board averaged (mean)",
                           "LSTM / xLSTM, squares kept apart (flatten, square)")
     FAMILY = {"none": CNN, "mean": MEAN, "flatten": SQUARES, "square": SQUARES}
     family_colour = alt.Color("family:N", title=None, scale=alt.Scale(
-        domain=[CNN, MEAN, SQUARES], range=[BLUE, ORANGE, AQUA]),
+        domain=[CNN, MEAN, SQUARES, "bot"], range=[BLUE, ORANGE, AQUA, "#a5a39b"]),
         legend=alt.Legend(orient="top", labelLimit=400, columns=1))
     BOARD_NAME = {"openings": "unfamiliar openings", "start": "normal start"}
     return (
-        BLUE, BOARD_NAME, BOTS, CNN, CORRECTED, FAMILY, GREY, INK, MEAN, ORANGE, Path, ROOT, SQUARES,
+        ARCHIVE, BLUE, BOARD_NAME, BOTS, CNN, CORRECTED, FAMILY, GREY, INK, MEAN, ORANGE, Path, ROOT, SQUARES,
         alt, describe, family_colour, json, mo, pl,
     )
 
@@ -61,8 +61,9 @@ def _(mo):
     - **Normal start**: here a model can win with a few memorised lines.
 
     The charts show the models **after the fix** of the move output (*+aligned*). Those from
-    before it have the same charts in a section of their own at the end. Points count the
-    games against **all** other models, old ones too, so both parts can be compared.
+    before it have the same charts in a section of their own at the end. In both, points count
+    the games against the other models **of that section**, so the two cannot be compared.
+    *Who beats whom?* shows how the new ones do against the old ones.
     """)
     return
 
@@ -77,39 +78,68 @@ def _(ROOT, mo):
 
 
 @app.cell
-def _(Path, folder_input, json, mo):
+def _(ARCHIVE, Path, folder_input, json, mo):
     _path = Path(folder_input.value) / "leaderboard_fow_summary.json"
     mo.stop(not _path.exists(), mo.callout(mo.md(
         f"No `{_path.name}` here yet. Fetch it with "
         "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`, or make it "
         "with `uv run python tools/leaderboard.py`."), kind="warn"))
     summary = json.loads(_path.read_text())
-    return (summary,)
+    # The models from before the fix have left the leaderboard; this is its last state with them.
+    archive = Path(folder_input.value) / ARCHIVE
+    _path = archive / _path.name
+    before = json.loads(_path.read_text()) if _path.exists() else None
+    return archive, before, summary
 
 
 @app.cell
-def _(CORRECTED, FAMILY, Path, describe, folder_input, json, mo, pl, summary):
+def _(CORRECTED, FAMILY, Path, archive, before, describe, folder_input, json, mo, pl, summary):
     # One row per game and side: who played whom, and the points.
     _path = Path(folder_input.value) / "leaderboard_fow.jsonl"
     mo.stop(not _path.exists(), mo.callout(mo.md(
         f"`{_path.name}` is missing. Fetch it with "
         "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`."), kind="warn"))
-    _entered = {h["player"]: h["run"] for b in summary["boards"].values() for h in b["habits"]}
-    _rows = []
-    with _path.open() as _f:
-        for _line in _f:
+    def is_old(run):
+        """A model from before the fix, not a bot."""
+        return run[0] == "v" and not describe(run).group.endswith(CORRECTED)
+
+    _rows, _runs = [], set()
+    for _from, _summary, _archived in ((_path, summary, False),
+                                       (archive / _path.name, before, True)):
+        if _summary is None or not _from.exists():
+            continue
+        _entered = {h["player"]: h["run"] for b in _summary["boards"].values()
+                    for h in b["habits"]}
+        _old = {_run: is_old(_run) for _run in set(_entered.values())}
+        _runs |= set(_old)
+        with _from.open() as _f:
+            for _line in _f:
+                _r = json.loads(_line)
+                _w, _b = _entered.get(_r["white"]), _entered.get(_r["black"])
+                # every game once: with an old model from the archive, all others from here
+                if (_r["winner"] == "error" or not _w or not _b
+                        or (_old[_w] or _old[_b]) != _archived):
+                    continue
+                _p = {"white": 1.0, "draw": 0.5, "black": 0.0}[_r["winner"]]
+                _rows += [(_r["board"], _w, _b, _p, _r["plies"], True),
+                          (_r["board"], _b, _w, 1 - _p, _r["plies"], False)]
+        # misty has a file of its own, with games against the models only
+        _misty = _from.with_name("leaderboard_fow_misty.jsonl")
+        for _line in _misty.read_text().splitlines() if _misty.exists() else []:
             _r = json.loads(_line)
-            _w, _b = _entered.get(_r["white"]), _entered.get(_r["black"])
-            if _r["winner"] == "error" or not _w or not _b:
+            _w, _b = (p if p == "misty" else _entered.get(p) for p in (_r["white"], _r["black"]))
+            if _r["winner"] == "error" or not _w or not _b or _old[
+                    _b if _w == "misty" else _w] != _archived:
                 continue
+            _runs.add("misty")
             _p = {"white": 1.0, "draw": 0.5, "black": 0.0}[_r["winner"]]
             _rows += [(_r["board"], _w, _b, _p, _r["plies"], True),
                       (_r["board"], _b, _w, 1 - _p, _r["plies"], False)]
 
     # name, seed and family of every run; a bot is its own model
     info = {}
-    for _run in sorted(set(_entered.values())):
-        if _run in summary["selection"]:
+    for _run in sorted(_runs):
+        if _run[0] == "v":
             _name, _seed, _token, _group = describe(_run)
             info[_run] = {"model": _name, "seed": _seed, "family": FAMILY[_token], "bot": False,
                           "fixed": _group.endswith(CORRECTED)}
@@ -122,16 +152,18 @@ def _(CORRECTED, FAMILY, Path, describe, folder_input, json, mo, pl, summary):
              .join(_info, on="run")
              .join(_info.select(pl.col("run").alias("rival"),
                                 pl.col("model").alias("rival_model"),
-                                pl.col("bot").alias("rival_bot")), on="rival"))
+                                pl.col("bot").alias("rival_bot"),
+                                pl.col("fixed").alias("rival_fixed")), on="rival"))
     return info, sides
 
 
 @app.cell
 def _(info, pl, sides):
-    # Points out of 100 against the other trained models, per run and per model.
+    # Points out of 100 against the other models of the same section, per run and per model.
     # A model's own number is the mean of its runs, so every seed counts the same.
     run_score = (
-        sides.filter(~pl.col("rival_bot"), ~pl.col("bot"), pl.col("run") != pl.col("rival"))
+        sides.filter(~pl.col("rival_bot"), ~pl.col("bot"), pl.col("run") != pl.col("rival"),
+                     pl.col("fixed") == pl.col("rival_fixed"))
         .group_by("board", "run", "model", "seed", "family")
         .agg((100 * pl.col("points").mean()).alias("score"), pl.len().alias("games")))
     model_score = (
@@ -160,7 +192,7 @@ def _(info, pl, sides):
 
 
 @app.cell
-def _(info, pl, summary):
+def _(before, info, pl, summary):
     # What each run does with its chances, its three checkpoints together.
     HABITS = {
         "takes a free piece": ("piece_taken", "piece_free", "of 100 chances", "more is better"),
@@ -170,14 +202,16 @@ def _(info, pl, summary):
                                  "less is better"),
     }
     habits = pl.concat([
-        pl.DataFrame([{k: v for k, v in h.items() if k != "worst"} for h in d["habits"]],
+        pl.DataFrame([{k: v for k, v in h.items() if k != "worst"} for h in d["habits"]
+                      if part is summary or not (info[h["run"]]["fixed"] or info[h["run"]]["bot"])],
                      infer_schema_length=None)
         .group_by("run").agg(
             *[(100 * pl.col(a).sum() / pl.col(b).sum()).alias(name)
               for name, (a, b, _, _) in HABITS.items()],
             (100 * pl.col("repeated").sum() / pl.col("games").sum()).alias("repeated"))
         .with_columns(pl.lit(board).alias("board"))
-        for board, d in summary["boards"].items() if d["habits"]])
+        for part in (summary, before) if part
+        for board, d in part["boards"].items() if d["habits"]])
     habits = habits.with_columns(
         pl.col("run").replace_strict({r: i["family"] for r, i in info.items()}).alias("family"),
         pl.col("run").replace_strict({r: i["model"] for r, i in info.items()}).alias("model"))
@@ -195,7 +229,10 @@ def _(BOARD_NAME, mo, model_score):
 
 
 @app.cell
-def _(BOARD_NAME, board_pick, habits, mo, model_score, old, pl, run_score, seed_gap, sides, summary):
+def _(
+    BOARD_NAME, before, board_pick, habits, mo, model_score, old, pl, run_score, seed_gap, sides,
+    summary,
+):
     NOTHING = mo.md("*No models here yet.*")
 
     def show_summary(names):
@@ -220,10 +257,12 @@ def _(BOARD_NAME, board_pick, habits, mo, model_score, old, pl, run_score, seed_
         if _fam.height > 1:
             _lines.append("**By type:** " + "; ".join(
                 f"{r['family']}: **{r['score']:.0f}**" for r in _fam.iter_rows(named=True)) + ".")
-        _before = model_score.filter(pl.col("board") == _b, pl.col("model").is_in(old))
-        if _before.height and names != old:
-            _lines.append(f"**Before the fix** the best model was {_before['model'][0]}, with "
-                          f"{_before['score'][0]:.0f} points.")
+        _source = before if names == old else summary
+        _cross = sides.filter(pl.col("board") == _b, pl.col("model") == _best["model"],
+                              pl.col("rival_model").is_in(old))
+        if _cross.height and names != old:
+            _lines.append(f"**Against the models from before the fix** the best model gets "
+                          f"{100 * _cross['points'].mean():.0f} points out of 100.")
         if _att.height:
             _p = _att.group_by("run").agg(pl.col("points").mean() * 100)["points"]
             _lines.append(
@@ -248,8 +287,8 @@ def _(BOARD_NAME, board_pick, habits, mo, model_score, old, pl, run_score, seed_
         return mo.vstack([
             mo.callout(mo.md(f"### In short: {BOARD_NAME[_b]}\n\n"
                              + "\n".join(f"- {_l}" for _l in _lines)), kind="info"),
-            mo.md(f"*{len(summary['selection'])} runs in all, {summary['boards'][_b]['games']:,} games "
-                  f"on this board, made {summary['generated'][:16].replace('T', ' ')} UTC. Everything "
+            mo.md(f"*{len(_source['selection'])} runs, {_source['boards'][_b]['games']:,} games "
+                  f"on this board, made {_source['generated'][:16].replace('T', ' ')} UTC. Everything "
                   "except the charts that show both starts follows the choice above.*"),
         ])
 
@@ -273,6 +312,8 @@ def _(mo):
 
     By **best run** shows how far a model can get, but it favours models with more seeds:
     three tries have a better best than one. By **average** is the fairer comparison.
+
+    The **grey bars** are the bots, as benchmarks: their points against the same models.
     """)
     return
 
@@ -299,16 +340,27 @@ def _(board_pick, model_score, order_pick, pl, run_score):
 
 
 @app.cell
-def _(INK, NOTHING, alt, board_pick, family_colour, mo, order_pick, ordered, pl, run_score):
+def _(
+    INK, NOTHING, alt, board_pick, family_colour, mo, order_pick, ordered, pl, run_score, sides,
+):
     def show_strength(names):
         """Points against the other models, per model and run."""
         _m = ordered(names)
         if not _m.height:
             return NOTHING
+        # the bots as benchmarks: their points against the same models
+        _bots = sides.filter(
+            pl.col("board") == board_pick.value, pl.col("bot"), pl.col("rival_model").is_in(names)
+        ).group_by("model", "family").agg((100 * pl.col("points").mean()).alias("score"))
+        _m = pl.concat([_m.select("model", "family", "score", "best", "seeds", "runs"),
+                        _bots.select("model", "family", "score", pl.col("score").alias("best"),
+                                     pl.lit(None, pl.UInt32).alias("seeds"),
+                                     pl.lit("a bot").alias("runs"))]
+                       ).sort(order_pick.value, "score", "model", descending=[True, True, False])
         _r = run_score.filter(pl.col("board") == board_pick.value, pl.col("model").is_in(names))
         _y = alt.Y("model:N", sort=_m["model"].to_list(), title=None,
                    axis=alt.Axis(labelLimit=290, labelFontSize=12, ticks=False, domain=False))
-        _x = alt.X("score:Q", title="points out of 100 games against the other models",
+        _x = alt.X("score:Q", title="points out of 100 games against the models",
                    scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(tickCount=10))
         _bars = alt.Chart(_m).mark_bar(opacity=0.35, height=14, cornerRadiusEnd=4).encode(
             x=_x, y=_y, color=family_colour,
@@ -445,15 +497,16 @@ def _(mo):
 
 
 @app.cell
-def _(Path, board_pick, folder_input, info, json, pl):
+def _(Path, archive, board_pick, folder_input, info, json, pl):
     _path = Path(folder_input.value) / "leaderboard_fow_misty.jsonl"
     _rows = []
-    if _path.exists():  # tools/clearml_pull.py --ladder-only fetches it
-        for _line in _path.read_text().splitlines():
+    for _from in (_path, archive / _path.name):  # tools/clearml_pull.py --ladder-only fetches it
+        for _line in _from.read_text().splitlines() if _from.exists() else []:
             _r = json.loads(_line)
             _mine = "black" if _r["white"] == "misty" else "white"
             _run = _r[_mine].rsplit("_", 1)[0]
-            if _r["winner"] == "error" or _r["board"] != board_pick.value or _run not in info:
+            if (_r["winner"] == "error" or _r["board"] != board_pick.value or _run not in info
+                    or info[_run]["fixed"] == (_from != _path)):
                 continue
             _rows.append({
                 "run": _run, "model": info[_run]["model"], "seed": info[_run]["seed"],
@@ -971,9 +1024,9 @@ def _(mo):
 
 
 @app.cell
-def _(describe, pl, summary):
+def _(before, describe, pl, summary):
     # One row per player and board: rating, habits and the model's name.
-    def _frame(board):
+    def _frame(board, summary):
         d = summary["boards"][board]
         habits = pl.DataFrame(
             [{**h, "worst": (h["worst"] or {}).get("opponent"),
@@ -998,51 +1051,60 @@ def _(describe, pl, summary):
                           .alias("label"))
         )
 
-    boards = {b: _frame(b) for b, d in summary["boards"].items() if d["players"]}
-    return (boards,)
+    def _frames(summary):
+        return {b: _frame(b, summary) for b, d in summary["boards"].items() if d["players"]}
+
+    boards = _frames(summary)
+    boards_before = _frames(before) if before else {}
+    return boards, boards_before
 
 
 @app.cell
-def _(boards, mo, pl, summary):
-    def _line(board):
-        d, t = summary["boards"][board], boards[board]
-        nets = t.filter(pl.col("step").is_not_null())
-        best = nets.row(0, named=True)
-        above = nets.filter(pl.col("high") >= best["low"]).height
-        return (f"| {board} | {d['games']:,} | {d['misfit']} | {best['label']} at "
-                f"{best['step']:,} | {best['elo']:.0f} [{best['low']:.0f}, {best['high']:.0f}] "
-                f"| {above} of {nets.height} | {nets['se'].mean():.0f} | {nets['elo'].std():.0f} |")
+def _(mo, pl):
+    def quality(boards, summary):
+        """How far the ratings can be trusted, as a table."""
+        def _line(board):
+            d, t = summary["boards"][board], boards[board]
+            nets = t.filter(pl.col("step").is_not_null())
+            best = nets.row(0, named=True)
+            above = nets.filter(pl.col("high") >= best["low"]).height
+            return (f"| {board} | {d['games']:,} | {d['misfit']} | {best['label']} at "
+                    f"{best['step']:,} | {best['elo']:.0f} [{best['low']:.0f}, {best['high']:.0f}] "
+                    f"| {above} of {nets.height} | {nets['se'].mean():.0f} | {nets['elo'].std():.0f} |")
 
-    quality = mo.md(
-        f"**{len(summary['selection'])} runs, made {summary['generated']}.** "
-        f"{summary['settings']['openings_per_pair']} openings and "
-        f"{summary['settings']['start_games']} games from the start per pairing, "
-        f"{summary['errors']} errors.\n\n"
-        "| board | games | misfit | best checkpoint | Elo | interval overlaps the best "
-        "| mean error (1σ) | spread of checkpoints (1σ) |\n|---|---|---|---|---|---|---|---|\n"
-        + "\n".join(map(_line, boards))
-        + "\n\n**Misfit** is 1 if one number per player explains the results. Well above 1 "
-        "means that who wins depends on the pairing, and the Elo says less. The ranking "
-        "only means something if the spread is clearly larger than the error."
-    )
+        return mo.md(
+            f"**{len(summary['selection'])} runs, made {summary['generated']}.** "
+            f"{summary['settings']['openings_per_pair']} openings and "
+            f"{summary['settings']['start_games']} games from the start per pairing, "
+            f"{summary['errors']} errors.\n\n"
+            "| board | games | misfit | best checkpoint | Elo | interval overlaps the best "
+            "| mean error (1σ) | spread of checkpoints (1σ) |\n|---|---|---|---|---|---|---|---|\n"
+            + "\n".join(map(_line, boards))
+            + "\n\n**Misfit** is 1 if one number per player explains the results. Well above 1 "
+            "means that who wins depends on the pairing, and the Elo says less. The ranking "
+            "only means something if the spread is clearly larger than the error."
+        )
     return (quality,)
 
 
 @app.cell
-def _(board_pick, boards, pl):
-    bots = boards[board_pick.value].filter(pl.col("step").is_null())
+def _(before, board_pick, boards, boards_before, old, pl, summary):
+    def rated(names):
+        """The checkpoints of these models from the chosen start, the bots in the same rating,
+        and where both come from."""
+        table, source = (boards_before, before) if names == old else (boards, summary)
+        frame = table[board_pick.value] if board_pick.value in table else None
+        if frame is None:
+            return None, None, table, source
+        return (frame.filter(pl.col("step").is_not_null(), pl.col("model").is_in(names)),
+                frame.filter(pl.col("step").is_null()), table, source)
 
-    def checkpoints(names):
-        """The checkpoints of these models from the chosen start."""
-        return boards[board_pick.value].filter(
-            pl.col("step").is_not_null(), pl.col("model").is_in(names))
-
-    return bots, checkpoints
+    return (rated,)
 
 
 @app.cell
-def _(BLUE, INK, alt, bots, mo, pl):
-    def show_elo(nets):
+def _(BLUE, INK, alt, mo, pl):
+    def show_elo(nets, bots):
         """Elo with error bars, one row per run."""
         # runs from best to worst, by the mean of their checkpoints
         order = (nets.group_by("label").agg(pl.col("elo").mean())
@@ -1080,11 +1142,11 @@ def _(BLUE, INK, alt, bots, mo, pl):
 
 
 @app.cell
-def _(NOTHING, checkpoints, info, mo, pl, quality, show_elo, summary):
+def _(NOTHING, info, mo, pl, quality, rated, show_elo):
     def show_details(names):
         """Ratings, checkpoints and what entered."""
-        nets = checkpoints(names)
-        if not nets.height:
+        nets, bots, table, source = rated(names)
+        if nets is None or not nets.height:
             return NOTHING
         _elo = mo.vstack([mo.md("""
         Attacker is 0, so these numbers cannot be compared with the gauntlet ladder, where
@@ -1092,7 +1154,7 @@ def _(NOTHING, checkpoints, info, mo, pl, quality, show_elo, summary):
         intervals from drawing the pairings of runs again; they do not cover the difference
         between seeds. The dashed lines are the bots; random is
         far to the left and not drawn.
-        """), show_elo(nets)])
+        """), show_elo(nets, bots)])
         _checkpoints = mo.ui.table(
             nets.select(
                 "label", "step", pl.col("elo").round(0), (100 * pl.col("score")).round(0),
@@ -1105,9 +1167,9 @@ def _(NOTHING, checkpoints, info, mo, pl, quality, show_elo, summary):
             {"run": _run, "checkpoints": ", ".join(f"{_s:,}" for _s in _d["steps"]),
              "last": _d["last"], "ladder Elo now": ", ".join(
                  f"{_d['ladder_elo'][str(_s)]:.0f}" for _s in _d["steps"])}
-            for _run, _d in summary["selection"].items()
-            if info[_run]["model"] in names]), selection=None, page_size=40)
-        return mo.accordion({"How reliable is the rating?": quality, "Elo with error bars": _elo,
+            for _run, _d in source["selection"].items()
+            if _run in info and info[_run]["model"] in names]), selection=None, page_size=40)
+        return mo.accordion({"How reliable is the rating?": quality(table, source), "Elo with error bars": _elo,
                       "Every checkpoint, with its worst opponent": _checkpoints,
                       "Which checkpoints entered": _entered})
 
