@@ -174,13 +174,10 @@ class RNaDLearner:
             self.critic.train()
             self.critic_opt.zero_grad(set_to_none=True)
 
-        # A temporal batch is padded to [Tmax, B] (see _to_device_seq), so its
-        # activation memory scales with Tmax * B -- one outlier trajectory pads
-        # all B columns to its length. Over the configured frame budget the batch
-        # is split into length-sorted micro-batches whose gradients are summed;
-        # since trajectories are independent (v-trace, the legal masks and both
-        # losses are all per-trajectory or per-step), the accumulated gradient is
-        # the unsplit batch's gradient, up to float summation order.
+        # A batch over train.max_batch_frames is split into micro-batches of games of
+        # similar length, whose gradients are summed. Since trajectories are independent
+        # (v-trace, the legal masks and both losses are all per-trajectory or per-step),
+        # that is the unsplit batch's gradient, up to float summation order.
         parts = self._split_for_budget(col)
         n_total = sum(col.lengths)
 

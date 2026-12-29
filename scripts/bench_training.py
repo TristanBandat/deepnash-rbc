@@ -4,9 +4,10 @@
     uv run python scripts/bench_training.py checkpoints/v0.136.0/deepnash_async_v0.136.0_120000.pt \
         --limits 0 3000 1000 --actors 8 14 --no-amp
 
-- Learner: the time and GPU memory of a step for several limits of ``train.max_batch_frames``,
-  and how long the CPU needs to launch it. If that is close to the time of the step, the GPU
-  waits for the CPU. The games are played with the checkpoint, so their lengths are real.
+- Learner: the time and GPU memory of a step for several limits of ``train.max_batch_frames``
+  and values of ``network.BLOCK_COST``, and how long the CPU needs to launch it. If that is
+  close to the time of the step, the GPU waits for the CPU. The games are played with the
+  checkpoint, so their lengths are real.
 - Loop: learner and self-play together, for several numbers of self-play processes
   (``deepnash-bench`` has more options for this part).
 
@@ -26,13 +27,16 @@ import time
 import numpy as np
 
 LIMITS = [0, 1000, 400]
+BLOCK_COSTS = [400, 1600, 25600]  # besides the one in use
 ACTORS = [16, 32, 48]
 
 
-def bench(checkpoint: str, limits: list[int], actors: list[int], games: int, amp: bool) -> dict:
+def bench(checkpoint: str, limits: list[int], block_costs: list[int], actors: list[int],
+          games: int, amp: bool) -> dict:
     os.environ.setdefault("CUDA_HOME", "/nonexistent")  # the xlstm package asks for it
     import torch
 
+    from deepnash_rbc import network
     from deepnash_rbc.bench import measure_training
     from deepnash_rbc.config import Config, NetworkConfig, RNaDConfig, apply_variant
     from deepnash_rbc.play_session import load_net
@@ -42,7 +46,7 @@ def bench(checkpoint: str, limits: list[int], actors: list[int], games: int, amp
     device = torch.device("cuda")
     net, enc = load_net(checkpoint, device)
     if not net.is_temporal:
-        limits = [0]  # a ResNet has no padding
+        limits, block_costs = [0], []  # a ResNet has no padding
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
     cfg = apply_variant(Config(encoding=enc, network=NetworkConfig(**saved["net_cfg"]),
                                rnad=RNaDConfig(q_critic=True, q_correction=1.0, amp=amp)))
@@ -55,8 +59,9 @@ def bench(checkpoint: str, limits: list[int], actors: list[int], games: int, amp
     batches = [[trajs[i] for i in rng.choice(len(trajs), cfg.train.batch_trajectories)]
                for _ in range(12)]
     rows = []
-    for limit in limits:
-        cfg.train.max_batch_frames = limit
+    in_use = network.BLOCK_COST
+    for limit, block_cost in [(x, in_use) for x in limits] + [(limits[0], x) for x in block_costs]:
+        cfg.train.max_batch_frames, network.BLOCK_COST = limit, block_cost
         net, _ = load_net(checkpoint, device)
         learner, times, launch, parts = RNaDLearner(cfg, net, device), [], [], []
         accumulate = learner._accumulate
@@ -83,14 +88,15 @@ def bench(checkpoint: str, limits: list[int], actors: list[int], games: int, amp
         except torch.cuda.OutOfMemoryError:
             print(f"limit {limit}: out of memory", flush=True)
             continue
-        rows.append({"limit": limit, "ms": round(1e3 * float(np.mean(times[3:])), 1),
+        rows.append({"limit": limit, "block cost": block_cost,
+                     "ms": round(1e3 * float(np.mean(times[3:])), 1),
                      "cpu ms": round(1e3 * float(np.mean(launch[3:])), 1),
                      "pieces": round(float(np.mean(parts[3:])), 1),
                      "peak GB": round(torch.cuda.max_memory_allocated() / 1e9, 2)})
         print(rows[-1], flush=True)
         del learner, net
     torch.cuda.empty_cache()
-    cfg.train.max_batch_frames = limits[0]
+    cfg.train.max_batch_frames, network.BLOCK_COST = limits[0], in_use
     loop = []
     for n in actors:
         full = measure_training(cfg, n, warmup_s=12.0, measure_s=20.0, weights=checkpoint)
@@ -138,6 +144,7 @@ def execute(task) -> None:
     vdir = store.fetch_version(version, store.run_dir() / "checkpoints", [step])
     results = bench(str(vdir / f"deepnash_async_v{version}_{step}.pt"),
                     [int(x) for x in p["limits"].split()],
+                    [int(x) for x in p["block_costs"].split()],
                     [int(x) for x in p["actors"].split()], int(p["games"]), amp=True)
     task.upload_artifact("results", results, wait_on_upload=True)
 
@@ -147,6 +154,7 @@ def main() -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkpoint", nargs="?", help="a file, or v<version>@<step> with --queue")
     ap.add_argument("--limits", type=int, nargs="+", default=LIMITS)
+    ap.add_argument("--block-costs", type=int, nargs="*", default=BLOCK_COSTS)
     ap.add_argument("--actors", type=int, nargs="*", default=ACTORS)
     ap.add_argument("--games", type=int, default=100)
     ap.add_argument("--no-amp", action="store_true", help="needed on older GPUs")
@@ -155,7 +163,8 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.checkpoint and not args.queue:
-        bench(args.checkpoint, args.limits, args.actors, args.games, not args.no_amp)
+        bench(args.checkpoint, args.limits, args.block_costs, args.actors, args.games,
+              not args.no_amp)
         return
     from deepnash_rbc import clearml_queue as Q
     from deepnash_rbc import tracking
@@ -166,6 +175,7 @@ def main() -> None:
             "scripts/bench_training.py",
             {"bench": Q.str_params({"checkpoint": args.checkpoint, "games": args.games,
                                     "limits": " ".join(map(str, args.limits)),
+                                    "block_costs": " ".join(map(str, args.block_costs)),
                                     "actors": " ".join(map(str, args.actors))})},
             args.queue, Q.git_source(args.allow_dirty), "testing", ["variant:fow", "queued"])
         print(f"task {tid} -> queue {args.queue}")

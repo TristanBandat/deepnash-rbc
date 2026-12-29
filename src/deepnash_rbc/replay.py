@@ -96,9 +96,9 @@ class ReplayBuffer:
         Each trajectory's marginal probability of being returned is unchanged
         (uniform pool membership x uniform block choice = n/len(buf), the same as
         the uniform path), but the batch now holds games of similar length. That
-        is what the learner's padded [Tmax, B] batch cares about: RBC game lengths
-        are heavy-tailed, so a uniform batch is padded to an outlier and spends
-        most of its memory and compute on zeros (see TrainConfig.max_batch_frames).
+        saves padding in the sequence models' memory. The learner also sorts the
+        games of a uniform batch by length (network.sequence_layout), so it matters
+        less than it used to.
         """
         with self._lock:
             if not self._buf:
