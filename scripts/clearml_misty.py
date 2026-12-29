@@ -76,7 +76,8 @@ def execute(task) -> None:
     total = sum(len(g) for *_, g in tasks)
     print(f"[misty] {len(selection)} runs, {len(names)} players, {total} games to "
           f"play, {len(rows)} played")
-    players = {B.MISTY: B.MISTY, **C.download(tasks, selection, field, work / "checkpoints")}
+    players = {**{b: b for b in (*B.BOTS, B.MISTY)},
+               **C.download(tasks, selection, field, work / "checkpoints")}
     B.play(tasks, players, rows, out, int(p["workers"]), float(p["threshold"]),
            C.uploader(task, total, B.MISTY_GAMES, out))
     if rows:
