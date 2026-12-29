@@ -620,7 +620,7 @@ def _(mo):
     Score of the row's run against the column's, over all their checkpoints. Blue is a
     win, red a loss. A dot marks a short repeat, as defined under *What if*. Empty means
     they never met, because a new run only plays the strongest others. **Click a field**
-    for the games behind it. This map always shows all games, also those left out above.
+    for the games behind it, they open in the corner of the window. This map always shows all games, also those left out above.
     """)
     return
 
@@ -677,13 +677,14 @@ def _(alt, full, mo, pl, results, set_pair, sides):
 @app.cell
 def _(mo):
     get_pair, set_pair = mo.state(None)
-    return get_pair, set_pair
+    close_pair = mo.ui.button(label="Close", on_click=lambda _: set_pair(None))
+    return close_pair, get_pair, set_pair
 
 
 @app.cell
-def _(get_pair, mo, pl, results, sides):
+def _(close_pair, get_pair, mo, pl, results, sides):
     if get_pair() is None:
-        _out = mo.md("*Click a field in the map to see its games.*")
+        _out = mo.md("")
     else:
         _run, _rival = get_pair().split("|")
         _games = sides.filter((pl.col("run") == _run) & (pl.col("rival") == _rival))
@@ -693,12 +694,20 @@ def _(get_pair, mo, pl, results, sides):
         pair_table = mo.ui.table(
             _res.sort("_opponent", "_player", "color", descending=[False, False, True])
             .select("player", "opponent", "color", "score", "games", "median_plies", "repeat"),
-            selection=None, page_size=12)
-        _out = mo.vstack([
-            mo.md(f"**{_run} against {_rival}:** {_games['score'].sum():g} of "
-                  f"{_games.height}. Per checkpoint and colour of {_run}:"),
+            selection=None, page_size=10)
+        _card = mo.vstack([
+            mo.hstack([
+                mo.md(f"**{_run} against {_rival}:** {_games['score'].sum():g} of "
+                      f"{_games.height}. Per checkpoint and colour of {_run}:"),
+                close_pair]),
             pair_table,
         ])
+        # The map is taller than the screen, so the card stays in view instead of below it.
+        _out = mo.Html('<div style="position: fixed; right: 16px; bottom: 16px; z-index: 40; '
+                       "width: min(720px, 92vw); max-height: 70vh; overflow: auto; "
+                       "padding: 12px 16px; border: 1px solid #8886; border-radius: 8px; "
+                       'background: var(--background, #fff); box-shadow: 0 4px 18px #0004">'
+                       f"{_card.text}</div>")
     _out
     return
 
