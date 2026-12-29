@@ -12,7 +12,8 @@ import pytest
 import torch
 
 from deepnash_rbc.config import Config, check_network
-from deepnash_rbc.network import _slstm_forward_nosync, make_net
+from deepnash_rbc.network import make_net
+from deepnash_rbc.xlstm_ops import slstm_loop
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 
@@ -38,7 +39,7 @@ def _run(fn, inputs, device, dtype, weights):
 
 
 def _vanilla(W, R, bias, s0):
-    states, last, _ = _slstm_forward_nosync(W, s0, R, bias, None)
+    states, last, _ = slstm_loop(W, s0, R, bias)
     return states[0, 1:], last
 
 

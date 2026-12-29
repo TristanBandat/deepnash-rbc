@@ -88,8 +88,8 @@ def test_acting_and_learning_agree(arch, token):
         if arch == "resnet":
             logits = net(learner._to_device(col)[0])[2]
         else:
-            seq, valid, pick, *_ = learner._to_device_seq(col)
-            logits = net(seq, valid)[2][pick]
+            frames, layout, *_ = learner._to_device_seq(col)
+            logits = net(frames, layout=layout)[2]
     for y, step in zip(logits, (s for t in trajs for s in t)):
         legal = torch.as_tensor(np.asarray(step.legal))
         logp = y[legal].log_softmax(0)[legal == step.action]

@@ -154,8 +154,8 @@ class Probe:
             net_in = (learner._to_device(col)[0][ix],)
             pick = None
         else:
-            seq, valid, (rows, cols), *_ = learner._to_device_seq(col)
-            net_in, pick = (seq, valid), (rows[ix], cols[ix])
+            frames, layout, *_ = learner._to_device_seq(col)
+            net_in, pick = (frames, None, False, layout), ix
         self.chunks.append((net_in, pick, legal.to(dev), good.to(dev), is_king))
         self.n[0] += int((~is_king).sum())
         self.n[1] += int(is_king.sum())

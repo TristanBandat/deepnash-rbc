@@ -84,9 +84,9 @@ def one_step_games(cfg, probs, good, n=64):
 
 def policy(learner, net, trajs, legal):
     net.eval()
-    seq, valid, *_ = learner._to_device_seq(learner.collate(trajs[:1]))
+    frames, layout, *_ = learner._to_device_seq(learner.collate(trajs[:1]))
     with torch.no_grad():
-        return net(seq, valid)[2][0, 0, legal].log_softmax(0)
+        return net(frames, layout=layout)[2][0, legal].log_softmax(0)
 
 
 def test_learns_a_winning_move_that_is_rarely_played():

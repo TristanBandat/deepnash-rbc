@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pytest
 import torch
 
+from deepnash_rbc import network
 from deepnash_rbc.config import Config, check_network, config_from_dict
 from deepnash_rbc.encoding.observation import FRAME_CHANNELS
 from deepnash_rbc.network import make_net
@@ -90,23 +92,27 @@ def test_steps_match_training_forward(spec):
 
 
 @pytest.mark.parametrize("spec", [*SPECS, "transformer"])
-def test_leaving_out_the_padding_changes_nothing(spec):
-    """Outputs and gradients with ``index`` are those of the padded calculation. In double
-    precision, so that only a real difference could fail it."""
-    lengths, t = [7, 2, 4], 7
+def test_leaving_out_the_padding_changes_nothing(spec, monkeypatch):
+    """Outputs and gradients of games sorted into blocks are those of the padded calculation.
+    In double precision, so that only a real difference could fail it."""
+    monkeypatch.setattr(network, "BLOCK_COST", 1)
+    lengths, t = [7, 2, 4, 2], 7
     mask = torch.arange(t).unsqueeze(1) < torch.tensor(lengths)
-    index = mask.flatten().nonzero()[:, 0].flip(0)  # any order
     torch.manual_seed(1)
-    seq = _frames(t, 3).double() * mask.view(t, 3, 1, 1, 1)
+    seq = _frames(t, 4).double() * mask.view(t, 4, 1, 1, 1)
     results = []
-    for picked in (False, True):
+    for sorted_in in (False, True):
         net = _net(**SPECS.get(spec, {"arch": spec})).double()
         with torch.no_grad():
             for p in net.parameters():  # weights of zero would hide a mistake
                 p.add_(0.05 * torch.ones_like(p))
-        out = net(seq, mask, index=index) if picked else net(seq, mask)
-        if not picked:
-            out = [x.flatten(0, 1)[index] for x in out]
+        if sorted_in:
+            place, blocks = network.sequence_layout(lengths, net.rows)
+            assert blocks == [(2, 2), (4, 1), (7, 1)]
+            frames = seq.transpose(0, 1)[mask.T]  # one game after the other
+            out = net(frames, layout=(torch.from_numpy(np.concatenate(place)), blocks))
+        else:
+            out = [x.transpose(0, 1)[mask.T] for x in net(seq, mask)]
         sum((x * torch.linspace(0, 1, x.numel(), dtype=x.dtype).view_as(x)).sum() for x in out).backward()
         results.append((out, [p.grad for p in net.parameters()]))
     for old, new in zip(*results):
@@ -114,6 +120,23 @@ def test_leaving_out_the_padding_changes_nothing(spec):
             assert (a is None) == (b is None)
             if a is not None:
                 torch.testing.assert_close(a, b, rtol=1e-9, atol=1e-9)
+
+
+def test_layout_gives_every_frame_its_own_place():
+    rng = np.random.default_rng(0)
+    for rows in (1, 64):
+        for _ in range(20):
+            lengths = rng.integers(1, 90, size=rng.integers(1, 33)).tolist()
+            place, blocks = network.sequence_layout(lengths, rows)
+            flat = np.concatenate(place)
+            size = sum(t * b for t, b in blocks)
+            assert len(set(flat)) == len(flat) == sum(lengths) and flat.max() < size
+            assert size <= max(lengths) * len(lengths) and sum(b for _, b in blocks) == len(lengths)
+            edges = np.cumsum([0] + [t * b for t, b in blocks])
+            for p in place:  # a game stays in one column of one block, from its first row on
+                k = np.searchsorted(edges, p[0], side="right") - 1
+                b = blocks[k][1]
+                assert p[0] - edges[k] < b and (np.diff(p) == b).all() and p[-1] < edges[k + 1]
 
 
 @pytest.mark.parametrize("spec", SPECS)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -306,102 +307,6 @@ class _TransformerMixer(nn.Module):
         return ctx, new_states
 
 
-# --- sLSTM vanilla-backend perf patch (bit-identical) -----------------------
-# The NX-AI vanilla sLSTM forward is a sequential Python time-loop; its pointwise
-# runs ``if torch.all(n == 0.0):`` every step, which forces a device->host sync on
-# every timestep of the GPU learner (~T stalls per sequence). The step-0 branch is
-# the *only* place it differs: the initial n is 0 and n = fgate*n + igate is
-# strictly > 0 afterwards (igate = min(exp(.), 1) > 0). So choosing the branch per
-# element with ``torch.where(n == 0, ...)`` gives the same output with no sync.
-# It is per element rather than by position because the recurrent xLSTM acting
-# step (``_XLSTMRecurrentMixer``) runs this forward one step at a time from a
-# carried, non-zero state, and batches games that have just started with games
-# that have not. For a whole sequence from a zero state, as the learner and the
-# prefix replay run it, the output is bit-identical to the original.
-_SLSTM_NOSYNC_INSTALLED = False
-
-
-def _slstm_pointwise_nosync(Wx, Ry, b, states):
-    """Reimplementation of xlstm's vanilla ``slstm_forward_pointwise`` that picks
-    the zero-state branch per element instead of with the ``torch.all(n == 0.0)``
-    GPU reduction (which syncs). Same ops, same order."""
-    from torch.nn.functional import logsigmoid
-
-    raw = Wx + Ry + b
-    y, c, n, m = torch.unbind(states.view(4, states.shape[1], -1), dim=0)
-    iraw, fraw, zraw, oraw = torch.unbind(raw.view(raw.shape[0], 4, -1), dim=1)
-    logfplusm = m + logsigmoid(fraw)
-    mnew = torch.where(n == 0.0, iraw, torch.max(iraw, logfplusm))
-    ogate = torch.sigmoid(oraw)
-    igate = torch.minimum(torch.exp(iraw - mnew), torch.ones_like(iraw))
-    fgate = torch.minimum(torch.exp(logfplusm - mnew), torch.ones_like(iraw))
-    cnew = fgate * c + igate * torch.tanh(zraw)
-    nnew = fgate * n + igate
-    ynew = ogate * cnew / nnew
-    return (
-        torch.stack((ynew, cnew, nnew, mnew), dim=0),
-        torch.stack((igate, fgate, zraw, ogate), dim=0),
-    )
-
-
-def _slstm_forward_nosync(x, states, R, b, pointwise_forward, constants={}):
-    """Drop-in for ``xlstm.blocks.slstm.cell.slstm_forward`` with the per-timestep
-    sync removed. Identical loop, shapes and return value; only the pointwise is
-    swapped for the sync-free variant (valid because arch=='xlstm' blocks only ever
-    use function=='slstm'). ``pointwise_forward`` is intentionally ignored."""
-    del pointwise_forward, constants
-    num_states = states.shape[0]
-    sequence_dim = x.shape[0]
-    num_gates_r = R.shape[1] // R.shape[2]
-    hidden_dim = R.shape[2] * R.shape[0]
-    num_gates_t = b.shape[0] // hidden_dim
-    batch_dim = x.shape[1]
-    num_heads = R.shape[0]
-    head_dim = R.shape[2]
-
-    assert batch_dim == states.shape[1]
-    assert hidden_dim == states.shape[2]
-
-    g = torch.zeros(
-        [sequence_dim + 1, num_gates_t, batch_dim, hidden_dim],
-        device=x.device, dtype=x.dtype,
-    )
-    states_all = torch.zeros(
-        [num_states, sequence_dim + 1, batch_dim, hidden_dim],
-        device=x.device, dtype=x.dtype,
-    )
-    states_all[:, 0] = states
-    for i, Wx_t in enumerate(x.unbind(dim=0)):
-        Ry = (
-            states[0]
-            .reshape(batch_dim, num_heads, 1, -1)
-            .matmul(
-                R.transpose(1, 2).reshape(1, num_heads, head_dim, num_gates_r * head_dim)
-            )
-            .reshape(batch_dim, num_heads, num_gates_r, -1)
-            .transpose(1, 2)
-            .reshape(batch_dim, -1)
-        )
-        sdtype = states.dtype
-        states, gates = _slstm_pointwise_nosync(Wx_t, Ry, b, states)
-        states = states.to(dtype=sdtype)
-        g[i] = gates
-        states_all[:, i + 1] = states
-
-    return states_all, states, g
-
-
-def _install_slstm_nosync_patch():
-    """Idempotently swap the vanilla sLSTM training forward for the sync-free one."""
-    global _SLSTM_NOSYNC_INSTALLED
-    if _SLSTM_NOSYNC_INSTALLED:
-        return
-    from xlstm.blocks.slstm import cell as _slstm_cell
-
-    _slstm_cell.slstm_forward = _slstm_forward_nosync
-    _SLSTM_NOSYNC_INSTALLED = True
-
-
 def _build_xlstm_stack(dim, num_blocks, num_heads, max_seq, slstm_at, conv_kernel):
     """Construct an NX-AI ``xLSTMBlockStack`` of alternating mLSTM/sLSTM blocks.
 
@@ -423,7 +328,9 @@ def _build_xlstm_stack(dim, num_blocks, num_heads, max_seq, slstm_at, conv_kerne
         sLSTMBlockConfig, sLSTMLayerConfig, FeedForwardConfig,
     )
 
-    _install_slstm_nosync_patch()  # remove the vanilla sLSTM per-timestep GPU sync
+    from .xlstm_ops import use_fast_operations
+
+    use_fast_operations()  # same numbers as the package's own, in less time
 
     cfg = xLSTMBlockStackConfig(
         mlstm_block=mLSTMBlockConfig(
@@ -570,6 +477,39 @@ class _XLSTMRecurrentMixer(_XLSTMMixer):
         return out[:, 0], _tree_split(new, len(states), rows)
 
 
+# What starting one more block costs the mixer, in tokens it could calculate instead
+BLOCK_COST = 6400
+
+
+def sequence_layout(lengths: list, rows: int = 1) -> tuple:
+    """Sort games into blocks of similar length, so that the mixer calculates little padding.
+
+    Returns ``(place, blocks)``: ``blocks`` lists the shape (T, B) of each block, and the
+    frames of game i, in order, belong at ``place[i]`` in all blocks laid out flat, one after
+    the other. ``rows`` is the number of mixer rows of a game (``TemporalNet.rows``). The
+    split has the least padding plus ``BLOCK_COST`` per block.
+    """
+    order = sorted(range(len(lengths)), key=lambda i: lengths[i])
+    best, start = [0.0], [0]  # of the j shortest games: the least cost, the last block's start
+    for j in range(1, len(order) + 1):
+        longest = lengths[order[j - 1]]
+        cost, i = min((best[i] + (j - i) * longest * rows + BLOCK_COST, i) for i in range(j))
+        best.append(cost)
+        start.append(i)
+    blocks, place, j = [], [None] * len(lengths), len(order)
+    while j:
+        blocks.append((start[j], j))
+        j = start[j]
+    offset, shapes = 0, []
+    for i, j in reversed(blocks):
+        t, b = lengths[order[j - 1]], j - i
+        for col, game in enumerate(order[i:j]):
+            place[game] = offset + col + b * np.arange(lengths[game], dtype=np.int64)
+        shapes.append((t, b))
+        offset += t * b
+    return place, shapes
+
+
 class TemporalNet(nn.Module):
     is_temporal = True
 
@@ -696,39 +636,43 @@ class TemporalNet(nn.Module):
         return value, sense_logits, move_logits
 
     # -- training entry (batched sequences) ----------------------------------
-    def forward(self, seq: torch.Tensor, mask: torch.Tensor, pieces: bool = False,
-                index: torch.Tensor | None = None):
-        # pieces: also return the piece head's output (training only)
-        # seq: [T, B, F, 8, 8]; mask (valid): [T, B] bool
-        # index: positions t * B + b of the valid frames. Everything but the mixer then
-        # runs on these frames only, instead of on the padding of the shorter games too,
-        # and the outputs are flat, [len(index), *], in the order of index.
-        t, b = seq.shape[0], seq.shape[1]
-        frames = seq.reshape(t * b, *seq.shape[2:])
-        if index is not None:
-            frames = frames[index]
-        spatial, tok = self._encode(frames)
-        if index is not None:  # the mixer wants whole sequences: zeros for the padding
-            tok = tok.new_zeros(t * b, *tok.shape[1:]).index_copy(0, index, tok)
+    def _mix(self, tok: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """The mixer over whole sequences: tok [T*B, *] of _encode, mask (valid) [T, B]."""
+        t, b = mask.shape
         if self.square:
             # every square of every game is its own sequence for the mixer:
             # [T*B, 64, d] -> [T, B*64, d], and the mask follows its game
-            tok = tok.reshape(t, b * 64, self.d)
-            sq_mask = mask.unsqueeze(-1).expand(t, b, 64).reshape(t, b * 64)
-            ctx = self.mixer.sequence(tok, sq_mask).reshape(t * b, 64, self.d)
+            mask = mask.unsqueeze(-1).expand(t, b, 64).reshape(t, b * 64)
+        ctx = self.mixer.sequence(tok.reshape(*mask.shape, self.d), mask)  # (causal)
+        return ctx.reshape(t * b, *tok.shape[1:])
+
+    def forward(self, seq: torch.Tensor, mask: torch.Tensor | None = None,
+                pieces: bool = False, layout: tuple | None = None):
+        """Padded games, ``seq`` [T, B, F, 8, 8] with ``mask`` (valid) [T, B], give outputs
+        [T, B, *]. With ``layout`` = (place, blocks) of :func:`sequence_layout`, ``seq``
+        holds the real frames alone, [N, F, 8, 8], and so do the outputs, [N, *]: only the
+        mixer sees padding, and little of it, as each block holds games of similar length.
+        ``pieces`` also returns the piece head's output (training only)."""
+        frames = seq.flatten(0, 1) if layout is None else seq
+        spatial, tok = self._encode(frames)
+        if layout is None:
+            ctx = self._mix(tok, mask)
         else:
-            tok = tok.view(t, b, self.d)
-            ctx = self.mixer.sequence(tok, mask).reshape(t * b, self.d)  # (causal)
-        if index is not None:
-            ctx = ctx[index]
+            place, blocks = layout
+            sizes = [t * b for t, b in blocks]
+            full = tok.new_zeros(sum(sizes), *tok.shape[1:]).index_copy(0, place, tok)
+            valid = torch.zeros(len(full), dtype=torch.bool, device=tok.device)
+            valid[place] = True
+            ctx = torch.cat([self._mix(x, ok.view(shape)) for x, ok, shape in zip(
+                full.split(sizes), valid.split(sizes), blocks)])[place]
         fused = self._apply_film(spatial, ctx)
         out = self._heads(fused, frames)
         if pieces:
             out = (*out, self.piece_head(fused))
-        if index is not None:
+        if layout is not None:
             return out
         value, *rest = out
-        return (value.view(t, b), *(x.view(t, b, -1) for x in rest))
+        return (value.view(mask.shape), *(x.view(*mask.shape, -1) for x in rest))
 
     # -- acting entry (one frame + carried state) ----------------------------
     def _mix_step(self, tok: torch.Tensor, step_fn):

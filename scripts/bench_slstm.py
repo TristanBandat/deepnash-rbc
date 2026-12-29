@@ -126,9 +126,9 @@ def bench_cell(impls: list[str]) -> list[dict]:
     import torch
     from xlstm.blocks.slstm.cell import sLSTMCell_vanilla, sLSTMCellConfig
 
-    from deepnash_rbc.network import _install_slstm_nosync_patch
+    from deepnash_rbc.xlstm_ops import use_fast_operations
 
-    _install_slstm_nosync_patch()
+    use_fast_operations()
     rows = []
     for label, t, b, k, h in (("flat 256", 200, 32, 4, 256), ("square 64", 90, 2048, 4, 64)):
         torch.manual_seed(0)

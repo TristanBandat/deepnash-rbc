@@ -215,8 +215,11 @@ class _SLSTMFunction(torch.autograd.Function):
         if ctx.needs_input_grad[1]:
             # sum over steps and rows of (gradient of a raw gate) x (y one step before)
             y_prev = torch.cat([s0[:1], states[0, :-1]])
-            out = graw.view(t * b, 4, k, d).permute(2, 1, 3, 0).reshape(k, 4 * d, t * b)
-            gR = out @ y_prev.reshape(t * b, k, d).transpose(0, 1)
+            # One product of full width, of which only each head with itself is needed, is
+            # much faster on a GPU than one small product per head.
+            full = graw.view(t * b, -1).T @ y_prev.reshape(t * b, -1)
+            gR = full.view(4, k, d, k, d).diagonal(dim1=1, dim2=3)  # [4, D, D, K]
+            gR = gR.permute(3, 0, 1, 2).reshape(k, 4 * d, d)
         return graw, gR, graw.sum((0, 1)), gs0
 
 

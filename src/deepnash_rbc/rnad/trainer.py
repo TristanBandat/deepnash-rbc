@@ -46,6 +46,7 @@ import torch
 from ..config import Config
 from ..replay import Trajectory
 from ..encoding.moves import MOVE_ACTIONS
+from ..network import sequence_layout
 from .neurd import all_actions_neurd_loss, neurd_loss, thresholded_loss
 from .transform import transform_rewards
 from .vtrace import vtrace
@@ -223,20 +224,18 @@ class RNaDLearner:
                 with torch.no_grad():
                     _, sense_reg, move_reg = self._reg_fwd(obs)      # regularization
         else:
-            # the nets return flat [N, *] outputs of the valid frames, the steps first
-            # in trajectory-step (glob) order, so everything below is identical to the
+            # the nets return flat [N, *] outputs of the real frames, the steps first in
+            # trajectory-step (glob) order, so everything below is identical to the
             # resnet path. Behind them come the frames of openings, which are not trained.
-            seq, valid, _, heads, actions, behavior_logp, legals, index = (
-                self._to_device_seq(col)
-            )
+            frames, layout, heads, actions, behavior_logp, legals = self._to_device_seq(col)
             n = len(heads)
             with amp_ctx:
                 value, sense_logits, move_logits, *lost = self._fwd(
-                    seq, valid, index=index, **extra)
-                judged = (self.critic(seq, valid, index=index)
+                    frames, layout=layout, **extra)
+                judged = (self.critic(frames, layout=layout)
                           if self.critic is not None else None)
                 with torch.no_grad():
-                    _, sense_reg, move_reg = self._reg_fwd(seq, valid, index=index)
+                    _, sense_reg, move_reg = self._reg_fwd(frames, layout=layout)
             value, sense_logits, move_logits = value[:n], sense_logits[:n], move_logits[:n]
             sense_reg, move_reg = sense_reg[:n], move_reg[:n]
             lost = [x[:n] for x in lost]
@@ -249,7 +248,7 @@ class RNaDLearner:
         if self.fast:
             # legal masks depend only on heads/actions/legals -> build once, reuse
             # for both the current and the regularization grouping.
-            head_sel = self._build_head_sel(heads, actions, legals)
+            head_sel = self._build_head_sel(col, actions)
             logp, taken_logit, entropy, head_data = self._grouped_fast(
                 {0: sense_logits, 1: move_logits}, head_sel, want_extra=True
             )
@@ -400,55 +399,40 @@ class RNaDLearner:
         # rebuild the [N, history*F, 8, 8] stacks on-device: one gather over the
         # deduplicated committed frames + the per-step in-progress frame. Values
         # are bit-identical to stacking ObservationEncoder.tensor() per step.
-        cur = col.cur.to(self.device, non_blocking=True)           # [N, F, 8, 8]
-        frames = col.frames.to(self.device, non_blocking=True)     # [K, F, 8, 8]
-        idx = col.gather_idx.to(self.device, non_blocking=True)    # [N, H-1]
+        cur = self._put(col.cur)                                   # [N, F, 8, 8]
+        frames = self._put(col.frames)                             # [K, F, 8, 8]
+        idx = self._put(col.gather_idx)                            # [N, H-1]
         N = cur.shape[0]
         hist = frames[idx.reshape(-1)].reshape(N, idx.shape[1], *cur.shape[1:])
         obs = torch.cat([hist, cur.unsqueeze(1)], dim=1)           # [N, H, F, 8, 8]
         obs = obs.reshape(N, -1, 8, 8).float()
-        heads = col.heads.to(self.device)
-        actions = col.actions.to(self.device)
-        behavior_logp = col.behavior_logp.to(self.device)
-        return obs, heads, actions, behavior_logp, col.legals
+        return (obs, self._put(col.heads), self._put(col.actions),
+                self._put(col.behavior_logp), col.legals)
 
     def _to_device_seq(self, col: CollatedBatch):
-        # temporal path: pad the per-step frames into left-aligned [Tmax, B, F, 8, 8]
-        # sequences. The flat<->[Tmax,B] mapping (rows, cols) is built from
-        # ``lengths`` exactly as _vtrace_fast does, so a step's forward output and
-        # its v-trace target land at the same position. ``index`` holds the
-        # positions t * B + b of the valid frames, first those of the N steps.
-        # A trajectory's context frames (an opening) come first in its column, and
-        # last in ``index``: the mixer reads them, but their outputs are not used.
-        device = self.device
-        cur = col.cur.to(device, non_blocking=True).float()        # [N, F, 8, 8]
-        lengths = col.lengths
-        B = len(lengths)
+        """The frames of a batch for a sequence model, [N, F, 8, 8] in trajectory-step order,
+        and where the mixer finds them (network.sequence_layout). The mixer also reads the
+        frames of an opening, a trajectory's context. They stand behind the N steps."""
         context = [t.context for t in col.trajectories]
-        Tmax = max(k + L for k, L in zip(context, lengths))
-        r_list, c_list = [], []
-        for b, (k, L) in enumerate(zip(context, lengths)):          # left-aligned
-            r_list.append(np.arange(k, k + L, dtype=np.int64))
-            c_list.append(np.full(L, b, dtype=np.int64))
-        rows = torch.from_numpy(np.concatenate(r_list)).to(device)
-        cols = torch.from_numpy(np.concatenate(c_list)).to(device)
-        F = cur.shape[1]
-        seq = torch.zeros((Tmax, B, F, *cur.shape[2:]), device=device, dtype=cur.dtype)
-        seq[rows, cols] = cur                                       # cur is in flat (glob) order
-        valid = torch.zeros((Tmax, B), dtype=torch.bool, device=device)
-        valid[rows, cols] = True
-        index = rows * B + cols
+        place, blocks = sequence_layout(
+            [k + n for k, n in zip(context, col.lengths)], self.net.rows)
+        place = [p[k:] for p, k in zip(place, context)] + [
+            p[:k] for p, k in zip(place, context)]
+        frames = self._put(col.cur)
         if any(context):
-            ctx = np.stack([f for t, k in zip(col.trajectories, context) for f in t.frames[:k]])
-            ctx_rows = torch.from_numpy(np.concatenate([np.arange(k) for k in context])).to(device)
-            ctx_cols = torch.from_numpy(np.repeat(np.arange(B), context)).to(device)
-            seq[ctx_rows, ctx_cols] = torch.from_numpy(ctx).to(device).float()
-            valid[ctx_rows, ctx_cols] = True
-            index = torch.cat([index, ctx_rows * B + ctx_cols])
-        heads = col.heads.to(device)
-        actions = col.actions.to(device)
-        behavior_logp = col.behavior_logp.to(device)
-        return seq, valid, (rows, cols), heads, actions, behavior_logp, col.legals, index
+            opening = [f for t, k in zip(col.trajectories, context) for f in t.frames[:k]]
+            frames = torch.cat([frames, self._put(np.stack(opening))])
+        return (frames.float(), (self._put(np.concatenate(place)), blocks),
+                self._put(col.heads), self._put(col.actions), self._put(col.behavior_logp),
+                col.legals)
+
+    def _put(self, x) -> torch.Tensor:
+        """To the learner's device. From pinned memory a GPU copies it when its turn comes,
+        while from other memory the CPU waits until the GPU has finished everything before."""
+        x = torch.as_tensor(x)
+        if self.device.type != "cuda":
+            return x.to(self.device)
+        return (x if x.is_pinned() else x.pin_memory()).to(self.device, non_blocking=True)
 
     # -- losses + backward (shared by both paths) ----------------------------
     def _losses_and_backward(
@@ -517,11 +501,10 @@ class RNaDLearner:
             parts.append((sel, logits, mask, pi, rows, acts, adv))
         _, vs = self._vtrace_fast(col.trajectories, col.lengths, state_value, logp, logp_reg,
                                   behavior_logp)
-        last = torch.tensor(np.cumsum(col.lengths) - 1, device=self.device)
+        last = self._put(np.cumsum(col.lengths) - 1)
         target = torch.zeros(n, device=self.device)
         target[:-1] = r.gamma * vs[1:]
-        target[last] = torch.tensor([t.z for t in col.trajectories], device=self.device,
-                                    dtype=torch.float32)
+        target[last] = self._put(np.array([t.z for t in col.trajectories], dtype=np.float32))
         critic_loss = ((target - q_taken) ** 2).mean()
 
         policy_loss = torch.zeros((), device=self.device)
@@ -584,23 +567,21 @@ class RNaDLearner:
     #  FAST PATH                                                             #
     # ====================================================================== #
 
-    def _build_head_sel(self, heads, actions, legals) -> Dict[int, tuple]:
+    def _build_head_sel(self, col: CollatedBatch, actions) -> Dict[int, tuple]:
         """Precompute, per head: selected global indices, the [n, H] legal mask
-        (one scatter, not a per-row loop), and the taken actions."""
+        (one scatter, not a per-row loop), and the taken actions. Everything that depends
+        on the data is read on the CPU, so that it does not wait for the GPU."""
         out: Dict[int, tuple] = {}
         for h, H in ((0, SENSE_SIZE), (1, MOVE_ACTIONS)):
-            sel = (heads == h).nonzero(as_tuple=True)[0]
+            sel = (col.heads == h).nonzero(as_tuple=True)[0]
             if sel.numel() == 0:
                 continue
-            n = sel.numel()
-            sel_list = sel.tolist()
-            rows = np.concatenate(
-                [np.full(len(legals[g]), i, dtype=np.int64) for i, g in enumerate(sel_list)]
-            )
-            cols = np.concatenate([legals[g] for g in sel_list]).astype(np.int64)
-            mask = torch.zeros((n, H), dtype=torch.bool, device=self.device)
-            mask[torch.from_numpy(rows).to(self.device),
-                 torch.from_numpy(cols).to(self.device)] = True
+            legals = [col.legals[g] for g in sel.tolist()]
+            rows = np.repeat(np.arange(len(legals)), [len(x) for x in legals])
+            legal = self._put(rows * H + np.concatenate(legals))
+            mask = torch.zeros(len(legals) * H, dtype=torch.bool, device=self.device)
+            mask = mask.index_fill_(0, legal, True).view(-1, H)
+            sel = self._put(sel)
             out[h] = (sel, mask, actions[sel], H)
         return out
 
@@ -651,11 +632,11 @@ class RNaDLearner:
             c_list.append(np.full(L, b, dtype=np.int64))
             g_list.append(np.arange(off, off + L, dtype=np.int64))
             off += L
-        rows = torch.from_numpy(np.concatenate(r_list)).to(device)
-        cols = torch.from_numpy(np.concatenate(c_list)).to(device)
-        glob = torch.from_numpy(np.concatenate(g_list)).to(device)
+        rows = self._put(np.concatenate(r_list))
+        cols = self._put(np.concatenate(c_list))
+        glob = self._put(np.concatenate(g_list))
         arangeB = torch.arange(B, device=device)
-        last_idx = torch.tensor([L - 1 for L in lengths], device=device)
+        last_idx = self._put([L - 1 for L in lengths])
 
         def pad(x1d):
             p = torch.zeros((Tmax, B), device=device, dtype=x1d.dtype)
@@ -673,7 +654,7 @@ class RNaDLearner:
         behav_p = pad(behavior_logp)
 
         rewards_p = torch.zeros((Tmax, B), device=device)
-        z = torch.tensor([t.z for t in trajectories], device=device, dtype=torch.float32)
+        z = self._put(np.array([t.z for t in trajectories], dtype=np.float32))
         rewards_p[last_idx, arangeB] = z
 
         r_t = rewards_p - eta * (logp_p - logpreg_p)               # transform_rewards

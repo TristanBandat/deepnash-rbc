@@ -150,8 +150,8 @@ class Positions:
         if learner.arch == "resnet":
             c["in"], c["pick"] = (learner._to_device(col)[0],), None
         else:
-            seq, valid, c["pick"], *_ = learner._to_device_seq(col)
-            c["in"] = (seq, valid)
+            frames, layout, *_ = learner._to_device_seq(col)
+            c["in"], c["pick"] = (frames, None, False, layout), slice(len(col.legals))
         n = len(col.legals)
 
         def mask(lists):
