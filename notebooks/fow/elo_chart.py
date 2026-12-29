@@ -88,7 +88,8 @@ function render({ model, el }) {
         ...b.points.slice().reverse().map((p) => [p[0], p[1]])]) + "Z" });
     for (const l of s.lines) {
       const e = add(svg, "path", { d: path(l.points), fill: "none", stroke: l.color,
-        "stroke-width": l.width, opacity: l.opacity, "stroke-linejoin": "round" });
+        "stroke-width": l.width, opacity: l.opacity, "stroke-linejoin": "round",
+        "stroke-dasharray": l.dashed ? "9 5" : "none" });
       marks.push([e, l.model]);
       if (s.highlight) {  // a wider, invisible line is easier to hit
         const t = add(svg, "path", { d: path(l.points), fill: "none", stroke: "transparent",

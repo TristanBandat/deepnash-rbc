@@ -299,7 +299,7 @@ def _(mo):
     mo.md("""
     ## Compare models
 
-    One colour per model. The thick line is the mean over its seeds, the thin lines are
+    One colour per model. The thick dashed line is the mean over its seeds, the thin lines are
     the seeds. All other runs are grey. The eight models with the highest mean peak are
     picked at the start; a model with one seed is less certain than one with two or three.
 
@@ -398,6 +398,7 @@ def _(
     for (_m,), _mean in mean_curves.group_by("model", maintain_order=True):
         if _m in _color:
             _means.append({"model": _m, "color": _color[_m], "width": 2.5, "opacity": 1,
+                           "dashed": _mean["seeds"][0] > 1,
                            "points": _mean.select("step", "elo").rows()})
     compare_chart = clickable({
         "width": 920, "height": 600, "xmax": xmax * 1.02, "ylim": list(ylim),
@@ -712,8 +713,9 @@ def _(mo):
     to show; a group is a network and how the board is turned into tokens for its mixer
     (mean, flatten or square, the CNNs have none).
 
-    The **large chart** of a group compares its variants: the thick line is the mean over
-    the seeds, the thin lines are the seeds. After the fix, the plain model from before is
+    The **large chart** of a group compares its variants: the thick dashed line is
+    the mean over the seeds, the thin lines are the seeds. A model with one seed has a thick
+    solid line. After the fix, the plain model from before is
     the first line, for comparison, and a **small chart** per model shows its seeds with their
     ±1σ bands. The large point is the peak, the dashed lines are stockfish and attacker.
 
@@ -786,9 +788,10 @@ def _(
                 dots += [{"x": r["step"], "y": r["elo"], "r": 3, "model": name, "color": color,
                           "player": r["player"], "tip": tip(r)} for r in run.iter_rows(named=True)]
             mean = mean_curves.filter(pl.col("model") == name)
-            means.append({"model": name, "color": color, "width": 3, "opacity": 1,
-                          "points": mean.select("step", "elo").rows()})
             row = models.filter(pl.col("model") == name).row(0, named=True)
+            means.append({"model": name, "color": color, "width": 3, "opacity": 1,
+                          "dashed": row["seeds"] > 1,
+                          "points": mean.select("step", "elo").rows()})
             legend.append({"color": color, "model": name, "text": (
                 f"{name}  ({row['seeds']} seed{'s' if row['seeds'] > 1 else ''}, "
                 f"mean peak {row['mean_peak']})")})
