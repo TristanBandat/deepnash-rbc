@@ -1,0 +1,41 @@
+{
+  "_comment": "The second network that scores every legal move (rnad.q_critic) beat both corrected xLSTMs after 40k steps (59.5 [54.5, 64.5] and 58.2 [53.0, 63.2] of 100) and was still improving. Does the lead hold up to 120k steps and in a second seed? v0.134.1 is trained on in place from 40k; the second seed is a new run. Controls: v0.133.0 (seed 0) and v0.134.0 (seed 1) at the same steps.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-critic-s0",
+      "resume": "v0.134.1",
+      "overrides": {
+        "train.total_iters": 120000
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-aligned-critic-s1",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 1,
+        "network.aligned_moves": true
+      }
+    }
+  ]
+}
