@@ -62,6 +62,7 @@ The [campaigns](training.md#campaigns) so far, all in `sweeps/`:
 | `sweep_fow_q_critic.json` | 2 | Does the corrected xLSTM learn more if a second network scores every legal move (`rnad.q_critic`)? Short tests |
 | `sweep_fow_q_critic_120k.json` | 2 | Does its lead hold up to 120,000 steps, and in a second seed? |
 | `sweep_fow_q_correction_120k.json` | 3 | The second network together with the played move's result (`rnad.q_correction`): longer, a second seed, and with the board turned to the player's own side |
+| `sweep_fow_q_correction_design.json` | 3 | Which design learns most with that recipe? The ResNet, a deeper encoder, or one memory for the whole board |
 | `sweep_fow_own_view.json` | 1 | Does the corrected xLSTM learn more if the board is turned to the player's own side (`network.own_view`)? |
 | `sweep_fow_aligned_design.json` | 5 | Which design of the corrected xLSTM learns most? One memory for the whole board, a deeper encoder, `rnad.c_clip` 0.3, a wider memory, or an LSTM |
 

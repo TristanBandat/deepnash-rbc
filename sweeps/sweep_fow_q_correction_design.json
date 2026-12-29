@@ -1,0 +1,79 @@
+{
+  "_comment": "Which design learns most with the best recipe so far (network.aligned_moves, rnad.q_critic, rnad.q_correction 1)? Each run changes one thing against v0.134.2: 8 instead of 4 encoder blocks, one memory for the whole board instead of one per square (flatten), or the 8-frame ResNet of v0.135.0 instead of the xLSTM. Control: v0.134.2 at the same step. One seed each: a clear lead gets a second seed before it counts.",
+  "runs": [
+    {
+      "name": "fow-resnet-h8-critic-corrected-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 8,
+        "rnad.eta": 0.5,
+        "train.total_iters": 80000,
+        "train.checkpoint_every": 10000,
+        "train.seed": 0,
+        "network.aligned_moves": true,
+        "rnad.q_critic": true,
+        "rnad.q_correction": 1.0
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-enc8-critic-corrected-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 8,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 2000,
+        "train.total_iters": 80000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true
+      }
+    },
+    {
+      "name": "fow-xlstm-flat-critic-corrected-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "flatten",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 80000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true
+      }
+    }
+  ]
+}
