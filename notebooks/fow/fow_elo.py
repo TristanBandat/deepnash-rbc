@@ -648,7 +648,8 @@ def _(mo):
     ## Who beats whom
 
     Score of the row's run against the column's, over all their checkpoints. The
-    **darker**, the higher the score. A dot marks a short repeat, as defined under *What if*. Empty means
+    **darker**, the higher the score, with most of the change between 30% and 70%. A dot marks a
+    short repeat, as defined under *What if*. Empty means
     they never met, because a new run only plays the strongest others. **Click a field**
     for the games behind it, they open in the corner of the window. This map always shows all games, also those left out above.
     """)
@@ -681,8 +682,8 @@ def _(alt, full, mo, pl, results, set_pair, sides):
     )
     _map = _base.mark_rect(cursor="pointer").encode(
         color=alt.Color("share:Q", title="score", legend=alt.Legend(format="%"),
-                        scale=alt.Scale(domain=[0, 0.5, 1],
-                                        range=["#fdeee4", "#f79a68", "#a83a06"])),
+                        scale=alt.Scale(domain=[0, 0.3, 0.5, 0.7, 1],
+                                        range=["#fdeee4", "#fbdac5", "#f79a68", "#c4531a", "#a03504"])),
         stroke=alt.condition(_pick, alt.value("#0b0b0b"), alt.value(None)),
         strokeWidth=alt.condition(_pick, alt.value(2), alt.value(0)),
         tooltip=[alt.Tooltip("row:N", title="run"), alt.Tooltip("rival:N", title="against"),

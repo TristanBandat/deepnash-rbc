@@ -951,7 +951,8 @@ def _(mo):
 
     Points out of 100 games of the model on the **left** against the one **above**. Both
     are sorted from best to worst. The **darker**, the more points, so dark cells belong above
-    the diagonal. A lone dark cell below it is an opponent the weaker model happens to suit.
+    the diagonal. The colour changes most between 30 and 70, to show who is just ahead. A lone
+    dark cell below the diagonal is an opponent the weaker model happens to suit.
     From unfamiliar openings, runs that also played the other 90 openings (`scripts/clearml_all_openings.py`) count with all
     100; point at a cell for its number of games. The models from before the fix share one column.
     """)
@@ -998,7 +999,9 @@ def _(
         return mo.ui.altair_chart((
             _base.mark_rect(stroke="white", strokeWidth=1).encode(
                 color=alt.Color("score:Q", legend=None, scale=alt.Scale(
-                    domain=[0, 50, 100], range=["#fdeee4", "#f79a68", "#a83a06"], interpolate="rgb")))
+                    # most of the change around 50, where it is decided who is ahead
+                    domain=[0, 30, 50, 70, 100], interpolate="rgb",
+                    range=["#fdeee4", "#fbdac5", "#f79a68", "#c4531a", "#a03504"])))
             + _base.mark_text(fontSize=10).encode(
                 text=alt.Text("score:Q", format=".0f"),
                 color=alt.condition("datum.score > 65", alt.value("white"), alt.value("#191919")))

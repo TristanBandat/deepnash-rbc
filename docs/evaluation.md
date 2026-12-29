@@ -79,8 +79,8 @@ have the corrected move output (`network.aligned_moves`, v0.133.0 on) and the bo
 models before that are in `results/before_fix/`; both notebooks show them in a section of their own.
 Their checkpoints are no longer on the ClearML server.
 
-The same checkpoints also play [misty](fog-of-war.md#misty), as many games as against any
-other opponent. misty needs a second per move, so its games are in a file of their own,
+The same checkpoints and bots also play [misty](fog-of-war.md#misty), as many games as against
+any other opponent. misty needs a second per move, so its games are in a file of their own,
 `results/leaderboard_fow_misty.jsonl`, and not in the ratings. On ClearML, every leaderboard
 task queues `scripts/clearml_misty.py` for the games that are missing.
 
