@@ -650,7 +650,7 @@ def _(mo):
     Points out of 100 games of the row's run against the column's, over all their checkpoints. The
     **darker**, the more points, with most of the change between 30 and 70. A dot in the corner marks a
     short repeat, as defined under *What if*. Empty means
-    they never met, because a new run only plays the strongest others. **Click a field**
+    they never met. **Click a field**
     for the games behind it, they open in the corner of the window. This map always shows all games, also those left out above.
     """)
     return
