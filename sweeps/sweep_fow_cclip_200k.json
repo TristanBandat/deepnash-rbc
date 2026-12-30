@@ -1,0 +1,28 @@
+{
+  "_comment": "Does c_clip 0.3 from step 0 stay ahead after a full-length run? At 40k steps it scored 53 to 58 of 100 against both seeds of the same recipe with c_clip 1, in two seeds (v0.145.0, v0.149.0). Switched on only at 150k it brought at most a small gain (v0.150.2: 51.1 [49.4, 53.0] against v0.139.0 at equal steps, 3200 games). v0.145.0 is trained on in place from 40k to 200k. Control: v0.139.0 at equal steps (same seed 0, c_clip 1), also v0.141.0. Judge by direct games from the held-out openings at several steps, not only the last one.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-cclip03-acpo-s0-200k",
+      "resume": "v0.145.0",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda"
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
