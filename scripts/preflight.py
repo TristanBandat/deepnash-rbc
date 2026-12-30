@@ -284,18 +284,13 @@ def try_config(r: Report, args: list[str], runs, opts, tcfg, tmp: Path):
     return speed, points[0].stat().st_size
 
 
-def memory_check(args: list[str]) -> None:
-    """Two learner steps on a full batch of games of maximum length."""
+def synthetic_game(cfg, steps: int):
+    """A game of ``steps`` decisions with random frames."""
     import numpy as np
-    import torch
 
-    from deepnash_rbc.network import make_net
     from deepnash_rbc.replay import MOVE, SENSE, Step, Trajectory
-    from deepnash_rbc.rnad.trainer import RNaDLearner
 
-    cfg = config_from_args(args)
     fow = cfg.encoding.variant == "fow"
-    steps = longest_game(cfg)
     per_turn = 1 if fow else 2
     rng = np.random.default_rng(0)
     frame = rng.integers(0, 2, (cfg.encoding.frame_channels, 8, 8), dtype=np.uint8)
@@ -306,7 +301,19 @@ def memory_check(args: list[str]) -> None:
         return Step(obs=frame, head=SENSE if sense else MOVE, legal=legal,
                     action=int(legal[0]), behavior_logprob=-3.7, turn=i // per_turn)
 
-    game = Trajectory([step(i) for i in range(steps)], [frame] * (steps // per_turn), 1.0)
+    return Trajectory([step(i) for i in range(steps)], [frame] * (steps // per_turn), 1.0)
+
+
+def memory_check(args: list[str]) -> None:
+    """Two learner steps on a full batch of games of maximum length."""
+    import torch
+
+    from deepnash_rbc.network import make_net
+    from deepnash_rbc.rnad.trainer import RNaDLearner
+
+    cfg = config_from_args(args)
+    steps = longest_game(cfg)
+    game = synthetic_game(cfg, steps)
     device = torch.device("cuda")
     learner = RNaDLearner(cfg, make_net(cfg.encoding, cfg.network).to(device), device)
     for _ in range(2):  # Adam allocates its state in the first
@@ -317,10 +324,82 @@ def memory_check(args: list[str]) -> None:
           f"of {steps} decisions")
 
 
+# ----------------------------------------------- before a run goes into the queue
+SERVER_GPU = 44 * 2**30  # bytes a program can use there
+SMALL = {"train.async_actors": 2, "train.actor_games": 8, "train.min_buffer_to_train": 32,
+         "train.batch_trajectories": 8, "train.max_batch_frames": 300,
+         "rnad.amp": "false"}  # for a small GPU without bf16
+
+
+def memory_estimate(args: list[str]) -> None:
+    """GPU memory of the learner on the server, from two small batches here."""
+    import torch
+
+    from deepnash_rbc.async_train import LEARNER_SHARE
+    from deepnash_rbc.network import make_net
+    from deepnash_rbc.rnad.trainer import RNaDLearner
+
+    cfg = config_from_args(args)
+    device = torch.device("cuda")
+    learner = RNaDLearner(cfg, make_net(cfg.encoding, cfg.network).to(device), device)
+    peaks = []
+    for games in (2, 2, 6):  # the first allocates Adam's state
+        torch.cuda.reset_peak_memory_stats()
+        learner.update([synthetic_game(cfg, 32)] * games)
+        peaks.append(torch.cuda.max_memory_allocated())
+    frame = (peaks[2] - peaks[1]) / (4 * 32)
+    longest, batch = longest_game(cfg), cfg.train.batch_trajectories
+    share = LEARNER_SHARE if cfg.train.actor_device.startswith("cuda") else 0.95
+    # what cannot be split: one game of a sequence model, the whole batch of the ResNet
+    least = longest * (batch if cfg.network.arch == "resnet" else 1)
+    need, limit = peaks[1] + frame * least, share * SERVER_GPU
+    print(f"the smallest possible part of a batch, {least} frames, needs up to "
+          f"{need / 2**30:.1f} of {limit / 2**30:.0f} GiB")
+    if need > limit:
+        sys.exit("too large for the server")
+
+
+def check_before_queueing(name: str, args: list[str], steps: int = 30,
+                          timeout: float = 240) -> bool:
+    """Train the configuration here for a few steps with little self-play, continue it from
+    its own checkpoint, and estimate its memory on the server. False if anything fails."""
+    r, tmp = Report(), Path(tempfile.mkdtemp(prefix="preflight-"))
+    print(f"check {name}", flush=True)
+    small = [x for k, v in SMALL.items() for x in ("--set", f"{k}={v}")]
+    train = [sys.executable, "-m", "deepnash_rbc.async_train", *args, *small, "--no-progress",
+             "--checkpoint-dir", str(tmp / "checkpoints"),
+             "--set", f"train.metrics_path={tmp / 'metrics.jsonl'}",
+             "--set", f"train.checkpoint_every={steps}"]
+    for what, total, more in (("train", steps, []), ("resume", 2 * steps, ["--resume"])):
+        if r.failed:
+            break
+        cmd = [*train, *more, "--set", f"train.total_iters={total}"]
+        done = run(r, what, cmd, tmp / f"{what}.log", timeout)
+        if done is None:
+            break
+        if not list((tmp / "checkpoints").glob(f"v*/*_{total}.pt")):
+            r.fail(what, f"no checkpoint at step {total}, see {tmp / what}.log")
+        else:
+            r.ok(what, f"{steps} steps in {done[0]:.0f} s")
+    if not r.failed:
+        log = tmp / "memory.log"
+        cmd = [sys.executable, __file__, "--memory-estimate", *args, "--set", "rnad.amp=false"]
+        if run(r, "memory", cmd, log, timeout) is not None:
+            r.ok("memory", log.read_text().strip().splitlines()[-1])
+    if r.failed:
+        shutil.rmtree(tmp / "checkpoints", ignore_errors=True)
+    else:
+        shutil.rmtree(tmp)
+    return not r.failed
+
+
 # ---------------------------------------------------------------------- main
 def main() -> int:
     if sys.argv[1:2] == ["--memory-check"]:  # internal: own process, clean GPU memory
         memory_check(sys.argv[2:])
+        return 0
+    if sys.argv[1:2] == ["--memory-estimate"]:
+        memory_estimate(sys.argv[2:])
         return 0
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)

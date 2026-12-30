@@ -144,6 +144,15 @@ will train. It takes every distinct configuration through training, continuing, 
 largest possible batch and a small tournament, and estimates disk space and time. It
 writes only to a temporary folder.
 
+`clearml_run.py` does a short form of this by itself on your own computer before it puts a
+run into the queue: it trains every run for 30 steps with little self-play, continues it from
+its checkpoint, and estimates the GPU memory on the server. If one check fails, nothing is
+queued. `--no-check` skips it.
+
+If self-play runs on the learner's GPU, the learner uses at most 60% of the memory. When a
+sequence model needs more, it splits its batches into smaller parts and goes on, with the
+same result up to rounding.
+
 ```json
 {
   "defaults": {"encoding.history": 16, "rnad.eta": 0.5},

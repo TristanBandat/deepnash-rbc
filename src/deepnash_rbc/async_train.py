@@ -299,12 +299,24 @@ def check_weights(nets: Dict[str, Optional[torch.nn.Module]], step: int) -> None
                 raise FloatingPointError(f"invalid numbers in {name}.{key} at step {step}")
 
 
+LEARNER_SHARE = 0.6  # of the GPU memory, if self-play runs on the same GPU
+
+
+def limit_learner_memory(cfg: Config, device: torch.device) -> None:
+    """Leave GPU memory for the self-play processes. PyTorch keeps memory it no longer uses,
+    until the GPU is full and a self-play process fails. At the limit the learner first
+    gives that back, and then splits its batches (RNaDLearner.update)."""
+    if device.type == "cuda" and cfg.train.actor_device.startswith("cuda"):
+        torch.cuda.set_per_process_memory_fraction(LEARNER_SHARE, device.index or 0)
+
+
 def run_async(cfg: Config | None = None) -> None:
     cfg = apply_variant(cfg or Config())
     if cfg.train.fow_opening_file:
         load_openings(cfg.train.fow_opening_file)  # a bad file fails here, not in the actors
     torch.manual_seed(cfg.train.seed)
     device = resolve_device(cfg.train.device)
+    limit_learner_memory(cfg, device)
     ctx = mp.get_context("spawn")
 
     net = make_net(cfg.encoding, cfg.network).to(device)

@@ -131,6 +131,24 @@ def fixed_version(version: str, task_id: str) -> str:
     return version
 
 
+def checked(runs: list["C.Run"], sources: dict) -> bool:
+    """Try every run on this computer (scripts/preflight.py). False if one fails."""
+    import preflight
+
+    good = True
+    for run in runs:
+        src, base = run.resume or run.fork_from, {}
+        if sources[run.name]:
+            base = sources[run.name].overrides
+        elif src:
+            version = src.lstrip("v").split("@", 1)[0]
+            root = Path(__file__).resolve().parents[1] / "checkpoints"
+            base = {k: C.fmt_set_value(v) for k, v in C.pinned_flat(version, root).items()}
+        good &= preflight.check_before_queueing(
+            run.name, C.set_args({**base, **(run.overrides or {})}))
+    return good
+
+
 def enqueue(args) -> None:
     runs, tcfg = C.load_sweep(args.sweep)
     sources = {r.name: after(r, runs) for r in runs}
@@ -142,6 +160,8 @@ def enqueue(args) -> None:
             sys.exit(f"{args.run} extends {sources[args.run].name}, so queue both together")
     if args.version and (not args.run or runs[0].resume):
         sys.exit("--version needs --run with a run that is not a resume")
+    if not args.dry_run and not args.no_check and not checked(runs, sources):
+        sys.exit("nothing queued: a check failed")
     source = None if args.dry_run else Q.git_source(args.allow_dirty)
     tags = [f"sweep:{args.sweep.stem}", "queued", *tracking.env_tags()]
     ids: dict[str, str] = {}
@@ -248,6 +268,8 @@ def main() -> None:
     ap.add_argument("--allow-dirty", action="store_true",
                     help="ship uncommitted code changes as a diff")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-check", action="store_true",
+                    help="queue without trying every run here first (1-2 minutes each)")
     args = ap.parse_args()
 
     clearml = tracking._clearml()

@@ -122,6 +122,7 @@ class RNaDLearner:
         self.opt = torch.optim.Adam(self.net.parameters(), lr=cfg.rnad.lr)
         self.steps = 0
         self.iteration = 0
+        self.max_frames = int(cfg.train.max_batch_frames or 0)  # smaller once memory ran out
         self.critic = self.critic_opt = None
         if cfg.rnad.q_critic:
             if self.piece_head or cfg.rnad.neurd_center or not cfg.rnad.full_action_neurd:
@@ -169,20 +170,22 @@ class RNaDLearner:
         self.net.train()
         if self.critic is not None:
             self.critic.train()
-            self.critic_opt.zero_grad(set_to_none=True)
 
         # A batch over train.max_batch_frames is split into micro-batches of games of
         # similar length, whose gradients are summed. Since trajectories are independent
         # (v-trace, the legal masks and both losses are all per-trajectory or per-step),
         # that is the unsplit batch's gradient, up to float summation order.
-        parts = self._split_for_budget(col)
-        n_total = sum(col.lengths)
-
-        self.opt.zero_grad(set_to_none=True)
-        totals = None
-        for sub in parts:
-            scaled = self._accumulate(sub, sum(sub.lengths) / n_total)
-            totals = scaled if totals is None else totals + scaled
+        while True:
+            parts = self._split_for_budget(col)
+            try:
+                totals = self._gradients(parts)
+                break
+            except torch.OutOfMemoryError:
+                if not self._smaller_parts(parts):
+                    raise
+            # out here the failed attempt's tensors are gone, so its memory can be freed
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
         out = self._apply_update(totals, len(parts))
         if self.piece_head:
             # share of the variance in this batch that the piece head explains: 0 is no
@@ -191,6 +194,26 @@ class RNaDLearner:
             if spread > 0:
                 out["piece_explained"] = 1.0 - out["piece_loss"] / float(spread)
         return out
+
+    def _gradients(self, parts: List[CollatedBatch]) -> torch.Tensor:
+        """The whole batch's gradient from its parts, from zero. Returns the logged scalars."""
+        self.opt.zero_grad(set_to_none=True)
+        if self.critic is not None:
+            self.critic_opt.zero_grad(set_to_none=True)
+        n_total = sum(sum(sub.lengths) for sub in parts)
+        return sum(self._accumulate(sub, sum(sub.lengths) / n_total) for sub in parts)
+
+    def _smaller_parts(self, parts: List[CollatedBatch]) -> bool:
+        """After the GPU ran out of memory: halve the frames per part, for this step and all
+        later ones. False if the batch cannot be split any further. The ResNet's never is: with
+        batch normalization the parts would not add up to the whole batch."""
+        if self.arch == "resnet" or all(len(sub.lengths) == 1 for sub in parts):
+            return False
+        largest = max(max(sub.lengths) * len(sub.lengths) for sub in parts)
+        self.max_frames = max(1, largest // 2)
+        print(f"[learner] GPU memory ran out with {largest} frames at once; going on with "
+              f"at most {self.max_frames}", flush=True)
+        return True
 
     def _accumulate(self, col: CollatedBatch, scale: float) -> torch.Tensor:
         """Forward + backward one (micro-)batch, adding into ``.grad``.
@@ -289,7 +312,7 @@ class RNaDLearner:
         micro-batch and makes each one length-homogeneous, so the split costs far
         less padded compute than the single oversized batch it replaces.
         """
-        budget = int(self.cfg.train.max_batch_frames or 0)
+        budget = self.max_frames
         lengths = [t.context + n for t, n in zip(col.trajectories, col.lengths)]
         if budget <= 0 or self.arch == "resnet" or len(lengths) <= 1:
             return [col]

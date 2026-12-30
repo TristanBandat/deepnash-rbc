@@ -16,7 +16,7 @@ def _sweep(tmp_path, runs):
     path = tmp_path / "s.json"
     path.write_text(json.dumps({"defaults": {"encoding.variant": "fow",
                                              "train.total_iters": 120000}, "runs": runs}))
-    return argparse.Namespace(sweep=path, run=None, dry_run=False, allow_dirty=False,
+    return argparse.Namespace(sweep=path, run=None, dry_run=False, allow_dirty=False, no_check=True,
                               queue="gpu", ladder_queue="cpu", version="")
 
 
