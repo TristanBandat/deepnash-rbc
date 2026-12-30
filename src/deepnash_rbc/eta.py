@@ -22,7 +22,9 @@ from typing import Callable, Optional
 from .config import NetworkConfig
 
 # what decides how fast a run trains, besides the machine
-SPEED_KEYS = ("encoding.variant", "train.batch_trajectories", "train.async_actors")
+SPEED_KEYS = ("encoding.variant", "rnad.q_critic", "train.batch_trajectories",
+              "train.async_actors", "train.actor_games", "train.actor_device",
+              "train.drain_per_cycle")
 
 
 def speed_key(overrides: dict[str, str], fmt: Callable[[object], str] = str) -> tuple:

@@ -14,6 +14,7 @@ src/deepnash_rbc/eta.py.
 from __future__ import annotations
 
 import argparse
+import re
 import statistics
 import sys
 from datetime import datetime, timezone
@@ -31,87 +32,109 @@ VARIANTS = ("rbc", "fow")
 DEFAULT_TOTAL = 120000
 
 
+class Run:
+    """What this tool needs of a task, from one request for all of them."""
+
+    FIELDS = ["id", "name", "status", "tags", "started", "completed", "last_iteration",
+              "hyperparams", "execution.queue"]
+
+    def __init__(self, row):
+        def section(name):
+            params = (getattr(row, "hyperparams", None) or {}).get(name) or {}
+            return {k: v.value if hasattr(v, "value") else v["value"]
+                    for k, v in params.items()}
+
+        self.name = row.name.removeprefix("queued ")
+        self.status = str(getattr(row.status, "value", row.status))
+        self.queue = getattr(getattr(row, "execution", None), "queue", None)
+        self.version = next((t[len(tracking.VERSION_TAG):] for t in row.tags or ()
+                             if t.startswith(tracking.VERSION_TAG)), None)
+        self.id, self.steps = row.id, int(getattr(row, "last_iteration", None) or 0)
+        self.started = _utc(getattr(row, "started", None))
+        self.completed = _utc(getattr(row, "completed", None))
+        self.changes, self.props = section("overrides"), section("properties")
+        run = section("run")
+        self.source = run.get("resume") or run.get("from") or ""  # v<version>[@<step>]
+
+    @property
+    def seconds(self) -> float:
+        return (self.completed - self.started).total_seconds()
+
+    @property
+    def rate(self) -> float | None:
+        """Steps per second as the run itself reported them."""
+        try:
+            return float(str(self.props.get("rate", "")).split()[0])
+        except (ValueError, IndexError):
+            return None
+
+
 def _utc(t):
     if t is None:
         return None
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def _overrides(task) -> dict[str, str]:
-    p = task.get_parameters() or {}
-    return {k.split("/", 1)[1]: v for k, v in p.items() if k.startswith("overrides/")}
+def fetch(client, project: str, **query) -> list[Run]:
+    """The tasks of a project, those last updated first."""
+    ids = [p.id for p in client.projects.get_all(name=f"^{re.escape(project)}$",
+                                                 only_fields=["id", "name"])]
+    if not ids:
+        return []
+    rows, page = [], 0
+    while True:
+        new = client.tasks.get_all(project=ids, order_by=["-last_update"], page=page,
+                                   page_size=200, only_fields=Run.FIELDS, **query)
+        rows += [Run(r) for r in new]
+        if len(new) < 200:
+            return rows
+        page += 1
 
 
-def _props(task) -> dict[str, str]:
-    return {k: v.get("value") if isinstance(v, dict) else v
-            for k, v in (task.get_user_properties() or {}).items()}
+def settings(run: Run, runs: list[Run], seen: tuple = ()) -> dict[str, str]:
+    """All settings of a run. One that continues another version names only its changes."""
+    out: dict[str, str] = {}
+    version = run.source[1:].split("@")[0] if run.source.startswith("v") else None
+    if version and version not in seen:
+        for r in reversed([r for r in runs if r.version == version]):
+            out |= settings(r, runs, (*seen, version))
+    return out | run.changes
 
 
-def _rate_from_props(props: dict) -> float | None:
-    try:
-        return float(str(props.get("rate", "")).split()[0])
-    except (ValueError, IndexError):
-        return None
-
-
-def known_rates(clearml, base: str) -> dict[tuple, float]:
+def known_rates(runs: list[Run]) -> dict[tuple, float]:
     """Steps/s of earlier runs by speed key, newest run first wins. Measured when
-    the run reported its rate, else its steps over its last start to its end,
-    which is off for a run that was resumed."""
+    the run reported its rate, else its steps over its last start to its end."""
     rates: dict[tuple, float] = {}
-    for variant in VARIANTS:
-        tasks = clearml.Task.get_tasks(
-            project_name=f"{base}/{variant}",
-            task_filter={"status": ["completed", "in_progress"],
-                         "order_by": ["-last_update"], "type": ["training"]})
-        for task in tasks:
-            over = _overrides(task)
-            if not over:
-                continue  # not a queued run: no settings to match on
-            key = speed_key(over, C.fmt_set_value)
-            if key in rates:
-                continue
-            rate = _rate_from_props(_props(task))
-            d = task.data
-            if rate is None and d.started and d.completed and d.last_iteration:
-                secs = (_utc(d.completed) - _utc(d.started)).total_seconds()
-                rate = d.last_iteration / secs if secs > 0 else None
-            if rate:
-                rates[key] = rate
+    for run in runs:
+        if run.status not in ("completed", "in_progress") or not run.changes:
+            continue  # without settings it was not a queued run
+        key, rate = speed_key(settings(run, runs), C.fmt_set_value), run.rate
+        if rate is None and run.started and run.completed and not run.source:
+            rate = run.steps / run.seconds if run.seconds > 0 else None
+        if rate and key not in rates:
+            rates[key] = rate
     return rates
 
 
-def gauntlet_seconds(clearml, base: str) -> float:
-    """Median length of the last few finished gauntlets."""
-    secs = []
-    for variant in VARIANTS:
-        for task in clearml.Task.get_tasks(
-                project_name=f"{base}/{variant}/ladder",
-                task_filter={"status": ["completed"], "order_by": ["-last_update"]})[:5]:
-            d = task.data
-            if d.started and d.completed:
-                secs.append((_utc(d.completed) - _utc(d.started)).total_seconds())
-    return statistics.median(secs) if secs else 0.0
-
-
-def job_from_task(task, queue: str, state: str, now: datetime) -> Job:
-    over = _overrides(task)
-    props = _props(task)
-    d = task.data
-    total = int(float(over.get("train.total_iters", DEFAULT_TOTAL)))
-    job = Job(name=task.name.removeprefix("queued "), queue=queue, state=state,
-              total=total, key=speed_key(over, C.fmt_set_value) if over else ())
+def job_of(run: Run, runs: list[Run], queue: str, state: str, now: datetime) -> Job:
+    over = settings(run, runs)
+    job = Job(name=run.name, queue=queue, state=state,
+              total=int(float(over.get("train.total_iters", DEFAULT_TOTAL))),
+              key=speed_key(over, C.fmt_set_value) if over else ())
     if state == "running":
-        job.done = int(d.last_iteration or 0)
-        job.rate = _rate_from_props(props)
+        job.done, job.rate = run.steps, run.rate
         if job.rate:
             job.source = "measured"
-            if props.get("eta_s", "").isdigit():
-                job.eta_s = float(props["eta_s"])
-        elif d.started and job.done:
-            secs = (now - _utc(d.started)).total_seconds()
+            if run.props.get("eta_s", "").isdigit():
+                job.eta_s = float(run.props["eta_s"])
+        elif run.started and job.done and not run.source:
+            secs = (now - run.started).total_seconds()
             if secs > 0:
                 job.rate, job.source = job.done / secs, "running"
+    elif run.source.startswith("v"):  # it starts where that version, or its step, ends
+        version, _, step = run.source[1:].partition("@")
+        job.done = int(step) if step else max(
+            (r.steps for r in runs if r.version == version), default=0)
     return job
 
 
@@ -123,7 +146,7 @@ def main() -> None:
                     "as if queued after the others")
     args = ap.parse_args()
 
-    clearml = tracking._clearml()
+    tracking._clearml()  # says how to install it if it is missing
     from clearml.backend_api.session.client import APIClient
 
     base = tracking.base_project()
@@ -134,17 +157,16 @@ def main() -> None:
         sys.exit(f"no queue named {args.queue!r}")
     qid = queues[0].id
 
-    jobs: list[Job] = []
-    for t in client.tasks.get_all(status=["in_progress"], only_fields=["id", "execution"]):
-        if getattr(t.execution, "queue", None) == qid:
-            jobs.append(job_from_task(clearml.Task.get_task(task_id=t.id), args.queue,
-                                      "running", now))
-    for entry in queues[0].entries:
-        jobs.append(job_from_task(clearml.Task.get_task(task_id=entry.task),
-                                  args.queue, "queued", now))
+    runs = [r for v in VARIANTS
+            for r in fetch(client, f"{base}/{v}", type=["training"])]
+    by_id = {r.id: r for r in runs}
+    jobs = [job_of(r, runs, args.queue, "running", now) for r in runs
+            if r.status == "in_progress" and r.queue == qid]
+    jobs += [job_of(by_id[e.task], runs, args.queue, "queued", now)
+             for e in queues[0].entries if e.task in by_id]
     if args.sweep:
-        runs, _ = C.load_sweep(args.sweep)
-        for run in runs:
+        planned, _ = C.load_sweep(args.sweep)
+        for run in planned:
             if run.resume or run.fork_from:
                 continue  # their source decides the model; not estimated
             over = {k: C.fmt_set_value(v) for k, v in (run.overrides or {}).items()}
@@ -155,8 +177,11 @@ def main() -> None:
         print(f"nothing running or queued on {args.queue}")
         return
 
-    fill_rates(jobs, known_rates(clearml, base))
-    gauntlet = gauntlet_seconds(clearml, base)
+    fill_rates(jobs, known_rates(runs))
+    ladders = [r.seconds for v in VARIANTS
+               for r in fetch(client, f"{base}/{v}/ladder", status=["completed"])[:5]
+               if r.started and r.completed]
+    gauntlet = statistics.median(ladders) if ladders else 0.0
     done_at = timeline(jobs, now, gauntlet)
 
     def at(t):
@@ -165,7 +190,7 @@ def main() -> None:
     print(f"{'run':40} {'state':8} {'steps':>15} {'steps/s':>8} {'rate from':9} "
           f"{'start':>12} {'end':>12}")
     for j in jobs:
-        steps = f"{j.done}/{j.total}" if j.state == "running" else f"{j.total}"
+        steps = f"{j.done}/{j.total}" if j.done else f"{j.total}"
         rate = f"{j.rate:.2f}" if j.rate else "?"
         print(f"{j.name[:40]:40} {j.state:8} {steps:>15} {rate:>8} {j.source:9} "
               f"{at(j.start) if j.start else 'now':>12} {at(j.end):>12}")

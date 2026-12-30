@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from deepnash_rbc import tracking
 from deepnash_rbc.eta import Job, fill_rates, speed_key, timeline
@@ -100,3 +105,25 @@ def test_timeline_runs_one_job_at_a_time_and_adds_the_gauntlet():
     assert jobs[1].start == jobs[0].end
     assert jobs[2].end == jobs[1].end + timedelta(hours=2)
     assert end == jobs[2].end + timedelta(minutes=5)
+
+
+def test_a_continued_run_has_the_settings_of_its_version():
+    pytest.importorskip("clearml")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    from clearml_eta import Run, job_of
+
+    def row(name, tags=(), steps=0, status="completed", **params):
+        return SimpleNamespace(
+            id=name, name=f"queued {name}", status=status, tags=list(tags),
+            last_iteration=steps, started=None, completed=None, execution=None,
+            hyperparams={k: {x: {"value": y} for x, y in v.items()} for k, v in params.items()})
+
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    first = Run(row("first", ["version:0.140.0"], 40000,
+                    overrides={"network.arch": "resnet", "train.total_iters": "40000"}))
+    more = Run(row("more", status="queued", run={"resume": "v0.140.0"},
+                   overrides={"train.total_iters": "130000"}))
+    runs = [more, first]
+    job = job_of(more, runs, "gpu", "queued", now)
+    assert (job.name, job.done, job.total) == ("more", 40000, 130000)
+    assert job.key == job_of(first, runs, "gpu", "queued", now).key
