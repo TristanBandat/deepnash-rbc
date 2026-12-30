@@ -5,7 +5,7 @@ The only knob that thread/core count controls in async training is
 (see ``async_train.actor_loop``), so #actors is effectively #cores spent on
 self-play. Too few and the GPU learner trains on stale data (the actors can't
 refresh the buffer fast enough); too many and you oversubscribe cores and the
-trajectory queue saturates, so the surplus actors just drop games (wasted cores).
+trajectory queue saturates, so the surplus actors just wait (wasted cores).
 
 Rather than time the actors and the learner in isolation, this benchmark runs the
 *real* async training loop -- the GPU learner and N CPU actors together -- for a
@@ -480,7 +480,7 @@ def recommend(rows: List[Dict[str, float]], fresh_target: float,
     if len(saturated) == len(rows):
         reason = (
             f"UNUSABLE: the trajectory queue was saturated (avg occupancy >=95%) in all "
-            f"{len(rows)} configs, so actors were dropping games and traj/s measured the "
+            f"{len(rows)} configs, so actors were waiting and traj/s measured the "
             f"learner's drain rate, not actor production -- the configs are not comparable "
             f"and every horizon/reuse figure is a floor. Raise train.traj_queue_size and "
             f"train.drain_per_cycle, and lengthen --warmup/--measure so the loop reaches "
@@ -610,7 +610,7 @@ def print_grid(rows: List[Dict[str, float]], cores: int) -> None:
         elif r["data_wait_frac"] > 0.25:
             verdict = "actor-bound (GPU idle on data)"
         elif r["q_occ_max"] >= 0.95:
-            verdict = "queue saturated (dropping games)"
+            verdict = "queue saturated (actors wait)"
         elif r["fresh_per_step"] > 4:
             verdict = "learner-bound (surplus -> freshness)"
         else:
@@ -624,8 +624,8 @@ def print_grid(rows: List[Dict[str, float]], cores: int) -> None:
     pegged = sum(1 for r in rows if r.get("q_occ_avg", 0.0) >= 0.95)
     if pegged:
         print(f"\n[bench] WARNING: {pegged}/{len(rows)} rows ran with the actor->learner "
-              f"queue saturated (avg occupancy >=95%). There, actors drop games on "
-              f"queue.Full and traj/s reflects the learner's DRAIN rate, not actor "
+              f"queue saturated (avg occupancy >=95%). There, actors wait "
+              f"and traj/s reflects the learner's DRAIN rate, not actor "
               f"production -- those rows cannot be compared against each other. Raise "
               f"train.traj_queue_size / train.drain_per_cycle and lengthen the window.")
     if starved:

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import numpy as np
 import pytest
 import torch.multiprocessing as mp
 
-from deepnash_rbc.async_train import GameInbox
+from deepnash_rbc.async_train import GameInbox, deliver
 
 
 def _wait(condition, seconds=10.0):
@@ -55,3 +56,25 @@ def test_an_error_reaches_the_learner():
     inbox._thread.join(timeout=5)
     with pytest.raises(RuntimeError):
         inbox.take(1)
+
+
+def test_self_play_waits_while_the_queue_is_full():
+    q = mp.get_context("spawn").Queue(maxsize=2)
+    stop, played = threading.Event(), []
+
+    def play():
+        for i in range(5):
+            deliver(q, i, stop.is_set)
+            played.append(i)
+
+    actor = threading.Thread(target=play)
+    actor.start()
+    _wait(lambda: len(played) == 2)
+    time.sleep(1.2)  # longer than one try: the third game is neither lost nor passed over
+    assert played == [0, 1]
+    assert [q.get(timeout=5) for _ in range(3)] == [0, 1, 2]
+    _wait(lambda: len(played) == 5)
+    stop.set()
+    deliver(q, 5, stop.is_set)  # returns at once when training stops
+    actor.join(timeout=5)
+    assert [q.get(timeout=5) for _ in range(2)] == [3, 4] and q.empty()

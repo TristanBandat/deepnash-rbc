@@ -106,6 +106,17 @@ def load_resume(
 
 
 # -- actor process -----------------------------------------------------------
+def deliver(traj_q, traj, should_stop) -> None:
+    """Hand a game to the learner. If the learner has enough waiting, so does this game:
+    playing on would only take time on the CPU or GPU that the learner needs."""
+    while not should_stop():
+        try:
+            traj_q.put(traj, timeout=1.0)
+            return
+        except queue.Full:
+            pass
+
+
 def actor_loop(actor_id, bus: WeightBus, cfg: Config, traj_q, stop_event,
                pause_event):
     torch.set_num_threads(1)  # one thread per actor: avoid oversubscription
@@ -118,6 +129,9 @@ def actor_loop(actor_id, bus: WeightBus, cfg: Config, traj_q, stop_event,
         _batched_actor_loop(net, device, cfg, traj_q, stop_event, pause_event, bus)
         return
 
+    def should_stop() -> bool:
+        return stop_event.is_set() or pause_event.is_set()
+
     while not stop_event.is_set():
         # paused during an idle window: stop self-play so the rig stays quiet
         if pause_event.is_set():
@@ -125,12 +139,7 @@ def actor_loop(actor_id, bus: WeightBus, cfg: Config, traj_q, stop_event,
             continue
         bus.load_into(net)
         for traj in play_one_game(net, device, cfg):
-            if stop_event.is_set() or pause_event.is_set():
-                break
-            try:
-                traj_q.put(traj, timeout=1.0)
-            except queue.Full:
-                pass  # learner is behind -> drop (backpressure), keep playing
+            deliver(traj_q, traj, should_stop)
 
 
 def _batched_actor_loop(net, device, cfg: Config, traj_q, stop_event, pause_event,
@@ -153,19 +162,14 @@ def _batched_actor_loop(net, device, cfg: Config, traj_q, stop_event, pause_even
     def should_stop() -> bool:
         return stop_event.is_set() or pause_event.is_set()
 
-    def on_trajectory(traj) -> None:
-        try:
-            traj_q.put(traj, timeout=1.0)
-        except queue.Full:
-            pass  # learner is behind -> drop (backpressure), keep playing
-
     try:
         while not stop_event.is_set():
             # paused during an idle window: stop self-play so the rig stays quiet
             if pause_event.is_set():
                 time.sleep(1.0)
                 continue
-            play_games_forever(batcher, cfg, n_games, on_trajectory, should_stop)
+            play_games_forever(batcher, cfg, n_games,
+                               lambda traj: deliver(traj_q, traj, should_stop), should_stop)
     finally:
         batcher.stop()
 
@@ -178,7 +182,7 @@ class GameInbox:
     after the last has been read. A learner that looks into the queue once per step finds a
     few games however many are waiting, so with many or fast actors these would spend most of
     their time waiting for room. At most ``limit`` games wait here; then the queue fills up
-    and the actors drop games, as intended (backpressure)."""
+    and the actors wait."""
 
     def __init__(self, traj_q, limit: int):
         self._queue = traj_q

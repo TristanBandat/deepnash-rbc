@@ -274,7 +274,7 @@ class TrainConfig:
     # fires immediately once every in-flight game is waiting on it.
     actor_batch_wait_ms: float = 2.0
     # Games waiting for the learner, in the queue and again as many in its inbox
-    # (async_train.GameInbox). Beyond that the actors drop games (backpressure).
+    # (async_train.GameInbox). Beyond that the actors wait.
     traj_queue_size: int = 256
     min_buffer_to_train: int = 64  # warmup: learner waits for this many trajectories
     drain_per_cycle: int = 64  # max trajectories added to the buffer per learner step
