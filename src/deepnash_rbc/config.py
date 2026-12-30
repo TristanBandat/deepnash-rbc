@@ -264,7 +264,7 @@ class TrainConfig:
     actor_games: int = 1
     # Where the self-play processes calculate the network. On the "cpu" that is over 90% of
     # their work. With "cuda" they share the learner's GPU, and a few processes with many
-    # games each (actor_games 64) play several times as much as all cores together.
+    # games each (actor_games 128) play several times as much as all cores together.
     actor_device: str = "cpu"
     # Cap on requests per batched forward; 0 => actor_games (batch everything
     # that is in flight). Lower it to trade throughput for fresher weights.
