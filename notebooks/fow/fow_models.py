@@ -30,10 +30,10 @@ CODES = {
     "p": "**p**layed result, corrects the critic's scores with how the played move turned out",
     "o": "**o**wn view, the board is turned to the player's own side",
 }
-# What the memory works on, in front of those letters. The number is its width, "f" and "m" alone are 128 wide with 2 layers.
+# What the memory works on, in front of those letters. The number is its width, "m" alone is 128 wide with 2 layers.
 TOKENS = {
     "s64": "one memory for every **s**quare, 64 wide",
-    "f": "one memory for the board, which is **f**lattened",
+    "f128": "one memory for the board, which is **f**lattened, 128 wide",
     "m": "one memory for the board, from the **m**ean over the squares",
 }
 CODES_TEXT = "; ".join(f"*{code}* = {text}" for code, text in (TOKENS | CODES).items())
@@ -72,7 +72,7 @@ def describe(version: str) -> Model:
         group = f"{name} {token}"
         width = net["square_dim"] if token == "square" else net["mixer_dim"]
         size = token[0]  # s, f or m
-        if token == "square" or width != 128 or layers != 2:
+        if token != "mean" or width != 128 or layers != 2:
             size += f"{width}" + (f"x{layers}" if layers != 2 else "")
         if net.get("enc_blocks", 4) != 4:
             name += f" enc{net['enc_blocks']}"

@@ -73,6 +73,13 @@ def test_settled_parts_are_letters_and_what_is_tested_is_written_out(name_of):
     assert name_of().name == "xLSTM [s64]"
 
 
+def test_the_width_of_the_memory_stands_behind_square_and_flatten(name_of):
+    assert name_of(network__token="flatten", network__mixer_dim=128).name == "xLSTM [f128]"
+    assert name_of(network__token="flatten", network__mixer_dim=256,
+                   network__mixer_layers=4).name == "xLSTM [f256x4]"
+    assert name_of(network__square_dim=128).name == "xLSTM [s128]"
+
+
 def test_every_letter_is_in_the_docs():
     docs = (Path(__file__).resolve().parents[1] / "docs" / "evaluation.md").read_text()
     assert [c for c in fow_models.CODES if f"| `{c}` |" not in docs] == []

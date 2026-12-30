@@ -105,10 +105,10 @@ Before the letters stands what the memory works on, and how wide it is:
 | Code | Meaning | Setting |
 |---|---|---|
 | `s64` | one memory for every square, 64 wide | `network.token` square, `network.square_dim` 64 |
-| `f` | one memory for the board, which is flattened | `network.token` flatten |
+| `f128` | one memory for the board, which is flattened, 128 wide | `network.token` flatten, `network.mixer_dim` 128 |
 | `m` | one memory for the board, from the mean over the squares | `network.token` mean |
 
-`f` and `m` alone are 128 wide with 2 layers, `f256x4` is 256 wide with 4.
+`m` alone is 128 wide. Two layers are not mentioned, `f256x4` has 4.
 
 What is still being tested is written out, such as `c_clip0.3` or `+openings`. Once it has proven itself,
 give it a letter in `CODES` in `notebooks/fow/fow_models.py` and a row here. Models from before the
