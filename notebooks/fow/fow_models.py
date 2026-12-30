@@ -109,3 +109,13 @@ def describe(version: str) -> Model:
     if not fixed and arch == "resnet" and (settings or rnad.get("neurd_center")):
         group += ", training settings"
     return Model(name, cfg["train"]["seed"], token, group, fixed)
+
+
+def fork_of(version: str) -> tuple[str, int] | None:
+    """The run that this one continues, and the step where it left it."""
+    path = ROOT / "checkpoints" / version / "config.json"
+    source = json.loads(path.read_text())["train"].get("fork_source") if path.exists() else None
+    if not source:
+        return None
+    parent, step = source.split("@")
+    return parent, int(step)

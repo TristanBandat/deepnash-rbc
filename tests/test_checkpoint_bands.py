@@ -3,7 +3,9 @@
 import numpy as np
 import pytest
 
-from deepnash_rbc.analysis.checkpoint_bands import Limits, judge, judge_runs, ratings
+from deepnash_rbc.analysis.checkpoint_bands import (
+    Limits, horizon, judge, judge_runs, ratings, trajectories,
+)
 
 
 def play(truth: dict[str, float], games: int, seed: int = 0) -> list[dict]:
@@ -70,3 +72,20 @@ def test_keep_list_deleted_ones_and_wider_bands():
 def test_single_checkpoint_stays():
     (c,) = judge(np.array([5000]), np.array([12.0]), np.array([[100.0]]))
     assert c.keep
+
+
+def test_trajectory_of_a_fork_uses_its_parent_and_forecasts_ahead():
+    parent = {f"v0.1.0_{s}": min(s / 200, 400) for s in range(10000, 110000, 10000)}
+    truth = parent | {"v0.1.1_90000": 410.0, "attacker": 0.0}  # left the parent at 80000
+    rows = play(truth, 30)
+    alone = trajectories(rows)["v0.1.1"]
+    fork = trajectories(rows, {"v0.1.1": ("v0.1.0", 80000)})["v0.1.1"]
+    assert [s for s, _ in alone.fitted] == [90000]
+    assert [s for s, _ in fork.fitted] == list(range(10000, 100000, 10000))  # not its 90000
+    assert fork.ahead[0][0] == 90000 and fork.ahead[-1][0] == horizon(90000) == 135000
+    width = lambda t: t.ahead[-1][3] - t.ahead[-1][2]  # noqa: E731
+    assert width(fork) < 0.7 * width(alone)  # one checkpoint alone says little about the slope
+    assert width(fork) > fork.ahead[0][3] - fork.ahead[0][2]
+    step, curve = fork.fitted[-1]
+    assert fork.ahead[0][:2] == pytest.approx((step, curve)) and abs(curve - 410) < 60
+    assert horizon(200000) == 250000

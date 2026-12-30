@@ -76,13 +76,23 @@ def ratings(rows: list[dict]) -> tuple[list[str], np.ndarray, np.ndarray]:
     return names, x * PER_LOGIT, np.linalg.inv(hessian) * PER_LOGIT ** 2
 
 
+def _place(steps) -> np.ndarray:
+    """Where a step lies for the curve: early steps change more than late ones."""
+    return np.log(np.asarray(steps, float) + 5000)
+
+
+def _smooth(x: np.ndarray, y: np.ndarray, curve: float = CURVE,
+            length: float = LENGTH) -> np.ndarray:
+    # the large constant leaves the level of the run open
+    return curve ** 2 * np.exp(-0.5 * ((x[:, None] - y[None]) / length) ** 2) + 1e6
+
+
 def judge(steps: np.ndarray, elo: np.ndarray, cov: np.ndarray, limits: Limits = Limits(),
           curve: float = CURVE, length: float = LENGTH, spread: float = SPREAD,
           always: tuple[int, ...] = ()) -> list[Checkpoint]:
     """Decide on every checkpoint of one run. ``steps`` ascending, ``always`` are steps to keep."""
-    n, x = len(steps), np.log(np.asarray(steps, float) + 5000)
-    # the large constant leaves the level of the run open
-    smooth = curve ** 2 * np.exp(-0.5 * ((x[:, None] - x[None]) / length) ** 2) + 1e6
+    n, x = len(steps), _place(steps)
+    smooth = _smooth(x, x, curve, length)
     both = smooth + spread ** 2 * np.eye(n)
     gain = np.linalg.inv(both + cov)
     level = elo.mean()
@@ -144,4 +154,55 @@ def judge_runs(rows: list[dict], limits: Limits = Limits(),
         steps, at = zip(*sorted(runs[run]))
         out[run] = judge(np.array(steps), elo[list(at)], cov[np.ix_(at, at)], limits,
                          always=tuple(s for s in steps if f"{run}_{s}" in always))
+    return out
+
+
+@dataclass
+class Trajectory:
+    """The smooth curve of a run, Elo with attacker = 0."""
+
+    fitted: list[tuple[int, float]]  # at its rated checkpoints and those before the fork
+    ahead: list[tuple[int, float, float, float]]  # step, curve, and -+1 sd of a checkpoint there
+
+
+def horizon(step: int) -> int:
+    """How far a forecast goes: half as many steps again, at most 50,000."""
+    return step + min(step // 2, 50_000)
+
+
+def trajectories(rows: list[dict], forks: Optional[dict[str, tuple[str, int]]] = None
+                 ) -> dict[str, Trajectory]:
+    """The curve of every run, and where its next checkpoints may lie if it were trained on.
+
+    ``forks`` maps a run that continues another one to that run and the step it left it:
+    up to there both are the same network, so those checkpoints count for its curve too.
+    On the ladder of 30.12.2026, cut off at every checkpoint, about 70% of the later ratings
+    were within 1 sd of the forecast. It knows nothing but the ratings of the run itself."""
+    names, elo, cov = ratings(rows)
+    if "attacker" in names:  # errors of the differences, the level of all ratings is arbitrary
+        a = names.index("attacker")
+        elo, cov = elo - elo[a], cov - cov[:, [a]] - cov[[a], :] + cov[a, a]
+    runs = defaultdict(list)
+    for i, name in enumerate(names):
+        if m := _PLAYER.fullmatch(name):
+            runs[m[1]].append((int(m[2]), i))
+    out = {}
+    for run, own in runs.items():
+        parent, left = (forks or {}).get(run, (None, 0))
+        before = [(s, i) for s, i in runs.get(parent, []) if s <= left]
+        steps, at = map(np.array, zip(*sorted(before + own)))
+        x, last = _place(steps), max(s for s, _ in own)
+        gain = np.linalg.inv(_smooth(x, x) + SPREAD ** 2 * np.eye(len(x)) + cov[np.ix_(at, at)])
+        later = np.linspace(last, horizon(last), 11).round().astype(int)
+        points = np.concatenate([steps, later])
+        y = _place(points)
+        across = _smooth(y, x)
+        level = elo[at].mean()
+        line = level + across @ gain @ (elo[at] - level)
+        sd = np.sqrt((np.diag(_smooth(y, y) - across @ gain @ across.T)).clip(0) + SPREAD ** 2)
+        n = len(steps)
+        out[run] = Trajectory(
+            [(int(s), float(e)) for s, e in zip(points[:n], line[:n])],
+            [(int(s), float(e), float(e - d), float(e + d))
+             for s, e, d in zip(points[n:], line[n:], sd[n:])])
     return out

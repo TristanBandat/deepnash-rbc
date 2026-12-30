@@ -38,9 +38,9 @@ def _():
     import torch
     from elo_chart import EloChart
     from fow_board import FowBoard
-    from fow_models import ARCHIVE, BASELINES, CODES_TEXT, describe
+    from fow_models import ARCHIVE, BASELINES, CODES_TEXT, describe, fork_of
 
-    from deepnash_rbc.analysis.checkpoint_bands import judge_runs
+    from deepnash_rbc.analysis.checkpoint_bands import trajectories
     from deepnash_rbc.analysis.elo import bradley_terry
     from deepnash_rbc.fow.opponents import make_fow_opponent
     from deepnash_rbc.fow.player import FowPlayer
@@ -50,7 +50,8 @@ def _():
     ROOT = Path(__file__).resolve().parents[2]
     return (
         ARCHIVE, BASELINES, CODES_TEXT, Counter, EloChart, FowBoard, FowPlayer, FowSession, Path,
-        ROOT, SimpleNamespace, alt, bradley_terry, chess, describe, json, judge_runs, load_net, make_fow_opponent, math, mo, pl, re, torch,
+        ROOT, SimpleNamespace, alt, bradley_terry, chess, describe, fork_of, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
+        trajectories,
     )
 
 
@@ -86,7 +87,7 @@ def _(games_input, mo):
 
 
 @app.cell
-def _(Counter, SimpleNamespace, bradley_terry, describe, judge_runs, math, pl, re):
+def _(Counter, SimpleNamespace, bradley_terry, describe, fork_of, math, pl, re, trajectories):
     def rate(games):
         """Rate all players of these games together. ``ladder`` has one row per
         checkpoint, ``runs`` one per version and ``models`` one per model."""
@@ -112,16 +113,12 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, judge_runs, math, pl, r
         names = {v: describe(v) for v in {r["version"] for r in rows}}
         for r in rows:
             r["model"], r["seed"], r["token"], r["group"], r["fixed"] = names[r["version"]]
-        # The smooth curve through each run that also decides which checkpoints to keep. Like
-        # the ratings it needs only the games, so deleted checkpoints stay in it.
-        smooth = {}
-        curves = judge_runs(games) if any(r["fixed"] for r in rows) else {}
-        for version, checkpoints in curves.items():
-            shift = sum(elo[f"{version}_{c.step}"] - c.rating for c in checkpoints) / len(checkpoints)
-            for c in checkpoints:
-                smooth[f"{version}_{c.step}"] = c.curve + shift
-        for r in rows:
-            r["curve"] = smooth.get(r["player"])
+        # The smooth curve through each run, as in the rule that decides which checkpoints to
+        # keep. Like the ratings it needs only the games, so deleted checkpoints stay in it.
+        curves = {}
+        if any(r["fixed"] for r in rows):
+            forks = {v: fork for v in names if (fork := fork_of(v))}
+            curves = trajectories(games, forks)
         ladder = pl.DataFrame(rows, infer_schema_length=None).sort("order", "step")
         runs = (
             ladder.sort("elo", descending=True)
@@ -152,7 +149,7 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, judge_runs, math, pl, r
         )
         return SimpleNamespace(
             baselines={b: elo[b] for b in ("stockfish", "attacker") if b in elo},
-            ladder=ladder, runs=runs, models=models, n_games=len(games),
+            ladder=ladder, runs=runs, models=models, n_games=len(games), curves=curves,
         )
 
     return (rate,)
@@ -271,9 +268,9 @@ def _(all_games, drop_pairs, drop_runs, full, mo, rate, run_of):
             rated = rate(_kept)
     else:
         rated = full
-    baselines, ladder, runs, models, n_games = (
-        rated.baselines, rated.ladder, rated.runs, rated.models, rated.n_games)
-    return baselines, ladder, models, n_games, runs
+    baselines, ladder, runs, models, n_games, curves = (
+        rated.baselines, rated.ladder, rated.runs, rated.models, rated.n_games, rated.curves)
+    return baselines, curves, ladder, models, n_games, runs
 
 
 @app.cell
@@ -314,15 +311,15 @@ def _():
 
 
 @app.cell
-def _(ladder):
-    def axes(ladder):
+def _(curves, ladder):
+    def axes(ladder, curves):
         """The same axes for all charts of a ladder, so they can be compared by eye."""
-        return ladder["step"].max(), (
+        return max([ladder["step"].max()] + [c.ahead[-1][0] for c in curves.values()]), (
             (ladder["elo"] - ladder["se"]).min() // 50 * 50,
             (ladder["elo"] + ladder["se"]).max() // 50 * 50 + 100,
         )
 
-    xmax, ylim = axes(ladder)
+    xmax, ylim = axes(ladder, curves)
     return axes, xmax, ylim
 
 
@@ -400,12 +397,17 @@ def _(EloChart, mo):
         return (f"{r['model']} s{r['seed']}\n{r['version']} at {r['step']:,}\n"
                 f"Elo {r['elo']:.0f} ± {r['se']:.0f} in {r['games']} games")
 
-    return clickable, close_card, get_card, tip
+    def ahead(curve, model, color):
+        """The dashed line to where the next checkpoints of a run may lie."""
+        return {"model": model, "color": color, "width": 1.5, "opacity": 0.8, "ahead": True,
+                "points": [p[:2] for p in curve.ahead]}
+
+    return ahead, clickable, close_card, get_card, tip
 
 
 @app.cell
 def _(
-    OTHER, PALETTE, baselines, clickable, ladder, mean_curves, models, others_switch,
+    OTHER, PALETTE, ahead, baselines, clickable, curves, ladder, mean_curves, models, others_switch,
     picker, seeds_switch, slots, tip, xmax, ylim,
 ):
     for _m in set(slots) - set(picker.value):
@@ -425,6 +427,8 @@ def _(
                 "model": _m, "color": _color.get(_m, OTHER), "width": 1.2 if _picked else 1,
                 "opacity": 0.5 if _picked else 1,
                 "points": _run.select("step", "elo").rows()})
+        if _picked and seeds_switch.value and _v in curves:
+            _seeds.append(ahead(curves[_v], _m, _color[_m]))
         _dots += [
             {"x": _r["step"], "y": _r["elo"], "r": 4 if _picked else 2.5, "model": _m,
              "color": _color.get(_m, OTHER), "player": _r["player"], "tip": tip(_r)}
@@ -437,7 +441,7 @@ def _(
                            "points": _mean.select("step", "elo").rows()})
     compare_chart = clickable({
         "width": 920, "height": 600, "xmax": xmax * 1.02, "ylim": list(ylim),
-        "xticks": list(range(0, xmax + 1, 10000)),
+        "xticks": list(range(0, xmax + 1, 20000)),
         "yticks": list(range(int(-(-ylim[0] // 100) * 100), int(ylim[1]) + 1, 100)),
         "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (attacker = 0)",
         "highlight": True,
@@ -453,15 +457,15 @@ def _(
 @app.cell
 def _(
     ROOT, SimpleNamespace, axes, baselines, before, before_games, both_sides, close_card, get_card,
-    json, ladder, mean_curves, mean_of_seeds, mo, models, pl, runs, sides, xmax, ylim,
+    curves, json, ladder, mean_curves, mean_of_seeds, mo, models, pl, runs, sides, xmax, ylim,
 ):
     # What the charts and cards of a ladder need: this one, and the one from before the fix.
     now = SimpleNamespace(ladder=ladder, runs=runs, models=models, sides=sides,
-                          baselines=baselines, means=mean_curves, axes=(xmax, ylim))
+                          baselines=baselines, means=mean_curves, axes=(xmax, ylim), curves=curves)
     then = before and SimpleNamespace(
         ladder=before.ladder, runs=before.runs, models=before.models,
         sides=both_sides(before_games), baselines=before.baselines,
-        means=mean_of_seeds(before.ladder), axes=axes(before.ladder))
+        means=mean_of_seeds(before.ladder), axes=axes(before.ladder, {}), curves={})
 
     def card_at(place):
         """The model card, if it was opened here."""
@@ -779,7 +783,10 @@ def _(CODES_TEXT, mo):
     the mean over the seeds, the thin lines are the seeds. A model with one seed has a thick
     solid line. After the fix, a **small chart** per model shows its seeds with their
     ±1σ bands. The grey line is the smooth trajectory fitted through a run's ratings. It stays
-    complete when checkpoints are deleted, because it is made from the games. The large point is the peak, the dashed lines are stockfish and attacker.
+    complete when checkpoints are deleted, because it is made from the games. A run that continues another one
+    also uses that run's checkpoints up to there. The **short dashes** are a forecast: where the next
+    checkpoints may lie if the run were trained on, for half as many steps again (at most 50k). The grey band is ±1σ.
+    On finished runs about 70% of the later checkpoints fell into it. It only continues the ratings of the run itself. The large point is the peak, the dashed lines are stockfish and attacker.
 
     The letters in brackets are the settled parts of the recipe: {CODES_TEXT}. What is still
     being tested is written out.
@@ -799,13 +806,15 @@ def _(CODES_TEXT, mo):
 
 
 @app.cell
-def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
+def _(
+    PALETTE, ahead, baselines, clickable, curves, ladder, models, pl, runs, tip, xmax, ylim,
+):
     def small_graph(name):
         seeds = runs.filter(pl.col("model") == name).sort("seed", "order")
         best = seeds.sort("peak_elo", descending=True).row(0, named=True)
         spec = {
             "title": name, "width": 400, "height": 280, "xmax": xmax * 1.04,
-            "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 20000)),
+            "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 40000)),
             "yticks": list(range(int(-(-ylim[0] // 200) * 200), int(ylim[1]) + 1, 200)),
             "refs": [{"y": elo} for elo in baselines.values()],
             "anywhere": f"{best['version']}_{best['peak_step']}",
@@ -817,7 +826,10 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
                 "step", pl.col("elo") - pl.col("se"),
                 (pl.col("elo") + pl.col("se")).alias("high")).rows()})
             spec["lines"].append({"model": name, "color": "#777777", "width": 2.5, "opacity": 0.8,
-                                  "points": run.select("step", "curve").rows()})
+                                  "points": curves[seed["version"]].fitted})
+            spec["lines"].append(ahead(curves[seed["version"]], name, "#777777"))
+            spec["bands"].append({"color": "#777777", "points": [
+                (step, low, high) for step, _, low, high in curves[seed["version"]].ahead]})
             spec["lines"].append({"model": name, "color": color, "width": 2, "opacity": 1,
                                   "points": run.select("step", "elo").rows()})
             spec["dots"] += [
@@ -829,7 +841,7 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
             spec["legend"].append({"color": color, "text": (
                 f"s{seed['seed']}  {seed['version']}  peak {seed['peak_elo']} at "
                 f"{seed['peak_step'] // 1000}k")})
-        spec["legend"].append({"color": "#777777", "text": "fitted trajectory"})
+        spec["legend"].append({"color": "#777777", "text": "fitted trajectory, dashed: forecast"})
         return clickable(spec, name)
 
     # Apart from the layout below, so that opening a card does not draw them again.
@@ -841,16 +853,18 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
 
 
 @app.cell
-def _(BASELINES, PALETTE, clickable, now, pl, then, tip):
+def _(BASELINES, PALETTE, ahead, clickable, now, pl, then, tip):
     def variants_graph(group, names, place, source):
         """All models of a group in one chart, one colour each, oldest first."""
         ladder, models, (xmax, ylim) = source.ladder, source.models, source.axes
         seeds, means, dots, legend = [], [], [], []
         for name, color in zip(names, PALETTE):
-            for _, run in ladder.filter(pl.col("model") == name).group_by(
+            for (version,), run in ladder.filter(pl.col("model") == name).group_by(
                     "version", maintain_order=True):
                 seeds.append({"model": name, "color": color, "width": 1.2, "opacity": 0.5,
                               "points": run.select("step", "elo").rows()})
+                if version in source.curves:
+                    seeds.append(ahead(source.curves[version], name, color))
                 dots += [{"x": r["step"], "y": r["elo"], "r": 3, "model": name, "color": color,
                           "player": r["player"], "tip": tip(r)} for r in run.iter_rows(named=True)]
             mean = source.means.filter(pl.col("model") == name)
@@ -863,7 +877,7 @@ def _(BASELINES, PALETTE, clickable, now, pl, then, tip):
                 f"mean peak {row['mean_peak']})")})
         return clickable({
             "title": f"{group}: variants", "width": 920, "height": 440, "xmax": xmax * 1.02,
-            "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 10000)),
+            "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 20000)),
             "yticks": list(range(int(-(-ylim[0] // 200) * 200), int(ylim[1]) + 1, 200)),
             "xlabel": "checkpoint (learner steps)", "ylabel": "Elo (attacker = 0)",
             "highlight": True,

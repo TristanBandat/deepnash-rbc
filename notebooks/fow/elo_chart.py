@@ -100,7 +100,7 @@ function render({ model, el }) {
     for (const l of s.lines) {
       const e = add(svg, "path", { d: path(l.points), fill: "none", stroke: l.color,
         "stroke-width": l.width, opacity: l.opacity, "stroke-linejoin": "round",
-        "stroke-dasharray": l.dashed ? "9 5" : "none" });
+        "stroke-dasharray": l.ahead ? "4 4" : l.dashed ? "9 5" : "none" });
       marks.push([e, l.model]);
       if (s.highlight) {  // a wider, invisible line is easier to hit
         const t = add(svg, "path", { d: path(l.points), fill: "none", stroke: "transparent",
