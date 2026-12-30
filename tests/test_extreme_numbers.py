@@ -150,14 +150,39 @@ def test_a_batch_that_cannot_be_split_still_fails(monkeypatch):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 @pytest.mark.parametrize("name", ["cuda", "cuda:0"])
-def test_the_learner_leaves_memory_for_self_play(name, monkeypatch):
+def test_a_process_stays_within_its_share_of_the_gpu(name):
     from deepnash_rbc import async_train
 
+    assert async_train.LEARNER_SHARE + async_train.ACTORS_SHARE <= 0.9
     cfg = Config(train=TrainConfig(actor_device="cuda"))
     try:
-        monkeypatch.setattr(async_train, "LEARNER_SHARE", 0.01)
-        async_train.limit_learner_memory(cfg, torch.device(name))
+        async_train.limit_gpu_memory(cfg, torch.device(name), 0.01)
         with pytest.raises(torch.OutOfMemoryError):
             torch.empty(2**30, dtype=torch.uint8, device=name)
     finally:
         torch.cuda.set_per_process_memory_fraction(1.0)
+
+
+def test_self_play_splits_a_batch_when_memory_runs_out(monkeypatch):
+    from deepnash_rbc import infer
+
+    batcher = infer.InferenceBatcher(torch.nn.Identity(), CPU, max_batch=8)
+    batcher.stop()
+    served = []
+
+    def forward(batch):
+        if len(batch) > 2:
+            raise torch.OutOfMemoryError("test")
+        served.append([r.state for r in batch])
+
+    monkeypatch.setattr(batcher, "_forward_one", forward)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    batcher._forward_in_parts([infer._Request(x=None, state=i) for i in range(7)])
+    assert [i for part in served for i in part] == list(range(7))
+
+    def never(batch):
+        raise torch.OutOfMemoryError("test")
+
+    monkeypatch.setattr(batcher, "_forward_one", never)
+    with pytest.raises(torch.OutOfMemoryError):
+        batcher._forward_in_parts([infer._Request(x=None, state=0)])

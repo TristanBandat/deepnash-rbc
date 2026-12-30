@@ -149,9 +149,9 @@ run into the queue: it trains every run for 30 steps with little self-play, cont
 its checkpoint, and estimates the GPU memory on the server. If one check fails, nothing is
 queued. `--no-check` skips it.
 
-If self-play runs on the learner's GPU, the learner uses at most 60% of the memory. When a
-sequence model needs more, it splits its batches into smaller parts and goes on, with the
-same result up to rounding.
+If self-play runs on the learner's GPU, the learner uses at most half of the memory and the
+self-play processes 40% together. Whoever needs more works in smaller parts and goes on, with
+the same result up to rounding. Only the learner step of the ResNet cannot be split.
 
 ```json
 {

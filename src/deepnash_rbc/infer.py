@@ -210,7 +210,19 @@ class InferenceBatcher:
 
     def _forward(self, batch: List[_Request]) -> None:
         for group in group_by_prefix(batch) if self._state_is_prefix else [batch]:
-            self._forward_one(group)
+            self._forward_in_parts(group)
+
+    def _forward_in_parts(self, batch: List[_Request]) -> None:
+        """One forward, or two of half the size each if the GPU's memory runs out."""
+        try:
+            return self._forward_one(batch)
+        except torch.OutOfMemoryError:
+            if len(batch) == 1:
+                raise
+        torch.cuda.empty_cache()  # out here the failed attempt's tensors are gone
+        half = len(batch) // 2
+        self._forward_in_parts(batch[:half])
+        self._forward_in_parts(batch[half:])
 
     def _forward_one(self, batch: List[_Request]) -> None:
         x = torch.cat([r.x for r in batch]).to(self.device)

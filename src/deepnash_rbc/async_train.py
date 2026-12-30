@@ -122,6 +122,7 @@ def actor_loop(actor_id, bus: WeightBus, cfg: Config, traj_q, stop_event,
                pause_event):
     torch.set_num_threads(1)  # one thread per actor: avoid oversubscription
     device = torch.device(cfg.train.actor_device)
+    limit_gpu_memory(cfg, device, ACTORS_SHARE / max(1, cfg.train.async_actors))
     net = make_net(cfg.encoding, cfg.network).to(device)
     bus.wait_for_weights(net)
     net.eval()
@@ -299,15 +300,18 @@ def check_weights(nets: Dict[str, Optional[torch.nn.Module]], step: int) -> None
                 raise FloatingPointError(f"invalid numbers in {name}.{key} at step {step}")
 
 
-LEARNER_SHARE = 0.6  # of the GPU memory, if self-play runs on the same GPU
+# Of the GPU memory, if self-play runs on the learner's GPU. The rest is for what CUDA itself
+# needs in every process.
+LEARNER_SHARE, ACTORS_SHARE = 0.5, 0.4
 
 
-def limit_learner_memory(cfg: Config, device: torch.device) -> None:
-    """Leave GPU memory for the self-play processes. PyTorch keeps memory it no longer uses,
-    until the GPU is full and a self-play process fails. At the limit the learner first
-    gives that back, and then splits its batches (RNaDLearner.update)."""
+def limit_gpu_memory(cfg: Config, device: torch.device, share: float) -> None:
+    """Give this process at most ``share`` of the GPU, if learner and self-play are both on it.
+    PyTorch keeps memory it no longer uses, so without limits the GPU fills up until one of
+    the processes fails. At its limit a process first reuses that memory, and then works in
+    smaller parts (RNaDLearner.update, InferenceBatcher)."""
     if device.type == "cuda" and cfg.train.actor_device.startswith("cuda"):
-        torch.cuda.set_per_process_memory_fraction(LEARNER_SHARE, device.index or 0)
+        torch.cuda.set_per_process_memory_fraction(share, device.index or 0)
 
 
 def run_async(cfg: Config | None = None) -> None:
@@ -316,7 +320,7 @@ def run_async(cfg: Config | None = None) -> None:
         load_openings(cfg.train.fow_opening_file)  # a bad file fails here, not in the actors
     torch.manual_seed(cfg.train.seed)
     device = resolve_device(cfg.train.device)
-    limit_learner_memory(cfg, device)
+    limit_gpu_memory(cfg, device, LEARNER_SHARE)
     ctx = mp.get_context("spawn")
 
     net = make_net(cfg.encoding, cfg.network).to(device)
