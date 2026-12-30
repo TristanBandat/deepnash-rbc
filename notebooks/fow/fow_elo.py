@@ -40,6 +40,7 @@ def _():
     from fow_board import FowBoard
     from fow_models import ARCHIVE, BASELINES, CODES_TEXT, describe
 
+    from deepnash_rbc.analysis.checkpoint_bands import judge_runs
     from deepnash_rbc.analysis.elo import bradley_terry
     from deepnash_rbc.fow.opponents import make_fow_opponent
     from deepnash_rbc.fow.player import FowPlayer
@@ -49,7 +50,7 @@ def _():
     ROOT = Path(__file__).resolve().parents[2]
     return (
         ARCHIVE, BASELINES, CODES_TEXT, Counter, EloChart, FowBoard, FowPlayer, FowSession, Path,
-        ROOT, SimpleNamespace, alt, bradley_terry, chess, describe, json, load_net, make_fow_opponent, math, mo, pl, re, torch,
+        ROOT, SimpleNamespace, alt, bradley_terry, chess, describe, json, judge_runs, load_net, make_fow_opponent, math, mo, pl, re, torch,
     )
 
 
@@ -78,7 +79,7 @@ def _(ROOT, mo):
 
 
 @app.cell
-def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
+def _(Counter, SimpleNamespace, bradley_terry, describe, judge_runs, math, pl, re):
     def rate(games):
         """Rate all players of these games together. ``ladder`` has one row per
         checkpoint, ``runs`` one per version and ``models`` one per model."""
@@ -104,6 +105,16 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, math, pl, re):
         names = {v: describe(v) for v in {r["version"] for r in rows}}
         for r in rows:
             r["model"], r["seed"], r["token"], r["group"], r["fixed"] = names[r["version"]]
+        # The smooth curve through each run that also decides which checkpoints to keep. Like
+        # the ratings it needs only the games, so deleted checkpoints stay in it.
+        smooth = {}
+        curves = judge_runs(games) if any(r["fixed"] for r in rows) else {}
+        for version, checkpoints in curves.items():
+            shift = sum(elo[f"{version}_{c.step}"] - c.rating for c in checkpoints) / len(checkpoints)
+            for c in checkpoints:
+                smooth[f"{version}_{c.step}"] = c.curve + shift
+        for r in rows:
+            r["curve"] = smooth.get(r["player"])
         ladder = pl.DataFrame(rows, infer_schema_length=None).sort("order", "step")
         runs = (
             ladder.sort("elo", descending=True)
@@ -760,7 +771,8 @@ def _(CODES_TEXT, mo):
     The **large chart** of a group compares its variants: the thick dashed line is
     the mean over the seeds, the thin lines are the seeds. A model with one seed has a thick
     solid line. After the fix, a **small chart** per model shows its seeds with their
-    ±1σ bands. The large point is the peak, the dashed lines are stockfish and attacker.
+    ±1σ bands. The grey line is the smooth trajectory fitted through a run's ratings. It stays
+    complete when checkpoints are deleted, because it is made from the games. The large point is the peak, the dashed lines are stockfish and attacker.
 
     The letters in brackets are the settled parts of the recipe: {CODES_TEXT}. What is still
     being tested is written out.
@@ -797,6 +809,8 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
             spec["bands"].append({"color": color, "points": run.select(
                 "step", pl.col("elo") - pl.col("se"),
                 (pl.col("elo") + pl.col("se")).alias("high")).rows()})
+            spec["lines"].append({"model": name, "color": "#777777", "width": 2.5, "opacity": 0.8,
+                                  "points": run.select("step", "curve").rows()})
             spec["lines"].append({"model": name, "color": color, "width": 2, "opacity": 1,
                                   "points": run.select("step", "elo").rows()})
             spec["dots"] += [
@@ -808,6 +822,7 @@ def _(PALETTE, baselines, clickable, ladder, models, pl, runs, tip, xmax, ylim):
             spec["legend"].append({"color": color, "text": (
                 f"s{seed['seed']}  {seed['version']}  peak {seed['peak_elo']} at "
                 f"{seed['peak_step'] // 1000}k")})
+        spec["legend"].append({"color": "#777777", "text": "fitted trajectory"})
         return clickable(spec, name)
 
     # Apart from the layout below, so that opening a card does not draw them again.
