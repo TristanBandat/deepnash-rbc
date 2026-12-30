@@ -24,6 +24,7 @@ import hashlib
 import os
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -252,12 +253,12 @@ def _latest_artifact(project: str, filename: str, status: list[str],
 def field(variant: str) -> dict[str, tuple[str, int, object]]:
     """Every checkpoint of ``variant`` on the server: player name
     (``v<version>_<step>``) -> (version, step, Model)."""
-    out = {}
-    for version in sorted({t["version"] for t in training_tasks(variant)},
-                          key=_version_key):
-        for step, model in version_models(version).items():
-            out[f"v{version}_{step}"] = (version, step, model)
-    return out
+    tasks = training_tasks(variant)
+    versions = sorted({t["version"] for t in tasks}, key=_version_key)
+    with ThreadPoolExecutor(8) as pool:  # one request per task
+        found = list(pool.map(lambda v: version_models(v, tasks), versions))
+    return {f"v{version}_{step}": (version, step, model)
+            for version, models in zip(versions, found) for step, model in models.items()}
 
 
 def remove_models(version: str, keep_steps: set[int]) -> int:
