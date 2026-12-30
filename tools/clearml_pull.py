@@ -17,7 +17,8 @@ result files are downloaded again, so it is safe to rerun.
     uv run --extra clearml python tools/clearml_pull.py --ladder-only
 
 Without versions, only completed Fog of War runs are taken (``--variant rbc``
-for the others); a version given by name may still be training. The local ladder
+for the others), and those without checkpoints on the server are skipped; a version
+given by name may still be training. The local ladder
 file is replaced only if the server's one contains all of its games.
 
 The server is asked about all versions at once, in threads. Checkpoints are
@@ -152,7 +153,14 @@ def main() -> int:
         with ThreadPoolExecutor(LOOKUPS) as pool:
             found = list(pool.map(
                 lambda spec: store.version_models(spec.partition("@")[0], tasks), specs))
+        if not args.versions:  # tools/clearml_cleanup.py deletes all checkpoints of weak runs
+            empty = [spec for spec, models in zip(specs, found) if not models]
+            if empty:
+                print(f"skipped {len(empty)} run(s) without checkpoints on the server "
+                      f"(v{empty[0]} to v{empty[-1]})")
         for spec, models in zip(specs, found):
+            if not models and not args.versions:
+                continue
             pull_version(spec, ROOT / "checkpoints", args.dry_run, models, tasks)
 
     ok = True

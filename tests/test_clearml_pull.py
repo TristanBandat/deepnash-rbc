@@ -66,6 +66,11 @@ def test_default_takes_completed_runs_of_the_variant(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["clearml_pull.py", "--no-ladder"])
     assert P.main() == 0
     assert pulled == [("0.2.0", {1: "0.2.0"}), ("0.4.0", {1: "0.4.0"})]
+    # a run whose checkpoints were all deleted does not keep the others from being fetched
+    monkeypatch.setattr(P.store, "version_models", lambda v, tasks: {1: v} if v == "0.4.0" else {})
+    pulled.clear()
+    assert P.main() == 0
+    assert pulled == [("0.4.0", {1: "0.4.0"})]
 
 
 @pytest.mark.parametrize("local, ok, summary", [
