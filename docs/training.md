@@ -253,26 +253,44 @@ curves are in the web interface.
 
 ## Using the machine well
 
-`deepnash-bench` measures how many actors your computer should run. Give it a
-version, so that it measures your model and not the defaults:
+Over 90% of self-play is the network, so it matters where that is calculated. This is the
+best Fog of War xLSTM on a server with 64 cores and an L40S. A trajectory is one side of a
+game:
 
-```sh
-uv run deepnash-bench --version 0.59.0 --counts 8,16,30 --actor-games 1,2,4
-```
+| Self-play | Learner steps per second | New trajectories per second | Per learner step |
+|---|---|---|---|
+| 16 processes on the CPU | 15.8 | 135 | 8 |
+| 24 processes on the CPU | 13.2 | 176 | 13 |
+| 40 processes on the CPU | 7.8 | 128 | 16 |
+| 5 processes with 64 games each on the GPU | 13.5 | 190 | 14 |
+| 9 processes with 64 games each on the GPU | 11.2 | 318 | 28 |
 
-- `--async-actors`: processes playing games, one core each. More of them do not make a
-  learner step faster. They give each step more new games, so the learner trains on moves of
-  a more recent policy.
-- `--actor-games`: games per process. They share one network call. With 4 games a process
-  plays about a third more moves with the ResNet, a quarter more with the xLSTM.
+- `train.actor_device`: `cuda` lets the processes use the learner's GPU, the last two rows.
+  It needs `train.actor_games` 64 or so, and about 1 GB of GPU memory per process.
+- `--async-actors`: the number of processes. On the CPU each needs a core, and beyond some
+  number, 24 here, they only slow each other and the learner down.
+- `--actor-games`: games per process, which share one network call. On the CPU, 4 games
+  make a process at most a third faster, and slower if all cores are busy.
+- `train.drain_per_cycle`: the most new trajectories a learner step takes. If self-play
+  delivers more, every step gets exactly this many, and runs stay comparable however busy
+  the computer is.
 - `train.max_batch_frames`: limits GPU memory for the sequence models by splitting
   large batches. The result stays the same.
 
-To see how fast a model trains on the server, queue a measurement of a few minutes. It times
-the learner step and the whole training with different numbers of processes:
+To time a model on the server, queue a measurement of a few minutes. It times the learner
+step and the whole training with different numbers of processes, and how many cores the
+server really gives:
 
 ```sh
-uv run --extra clearml python scripts/bench_training.py v0.136.0@120000 --queue gpu
+uv run --extra clearml python scripts/bench_training.py v0.136.0@120000 --queue gpu \
+    --actors 5 7 9 --actor-games 64 --actor-device cuda
+```
+
+`deepnash-bench` compares numbers of processes in more detail, on your own computer. Give it
+a version, so that it measures your model and not the defaults:
+
+```sh
+uv run deepnash-bench --version 0.59.0 --counts 8,16,30 --actor-games 1,2,4
 ```
 
 `deepnash-train` is a simpler trainer in a single process. It is much slower, but

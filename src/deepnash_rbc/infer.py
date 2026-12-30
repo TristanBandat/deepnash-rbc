@@ -8,8 +8,8 @@ So instead of one game per process, an actor runs ``actor_games`` games on
 :class:`InferenceBatcher`: a single background thread that collects the pending
 requests, runs *one* forward over them, and hands each caller its own slice.
 Threads (not processes) because torch releases the GIL inside the forward, so
-the game threads' Python -- the reconchess arbiter, move indexing, encoding,
-which together are <10% of an actor -- overlaps it.
+the game threads' Python -- the rules, move indexing, encoding, which together
+are <10% of an actor on the CPU -- overlaps it.
 
 The batcher never waits for a game that cannot answer: it collects until either
 ``max_batch`` requests are in hand or every in-flight game is already waiting on
@@ -24,6 +24,11 @@ Moves per second and process, relative to ``actor_games=1`` (16-core desktop):
     actor_games                  1       2       4
     resnet h=8, 128x6        1.00x   1.16x   1.38x
     xlstm, square 64x2       1.00x   1.12x   1.25x
+
+That holds while the other cores are idle. With a busy process on every core, 4 games are
+slower than one. On a GPU
+(``actor_device = "cuda"``) one process with 64 games plays as much as 14 processes on
+the CPU.
 
 The gain used to be larger, about 2x for the ResNet, because PyTorch has a slow path
 for the convolution of a single position. ``network.Conv3x3`` avoids it. The mixers
@@ -217,6 +222,8 @@ class InferenceBatcher:
             else:
                 value, sense, move = self.net(x)
                 states = [None] * len(batch)
+        # the games pick their moves on the CPU, while their states stay on the device
+        value, sense, move = value.cpu(), sense.cpu(), move.cpu()
         for i, req in enumerate(batch):
             # keep the [1, ...] leading dim each caller's own step() would return
             req.out = (value[i: i + 1], sense[i: i + 1], move[i: i + 1], states[i])

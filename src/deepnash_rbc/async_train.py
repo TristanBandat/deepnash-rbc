@@ -18,8 +18,9 @@ Two knobs set the actor topology, and they are not interchangeable:
   * ``async_actors`` -- processes, i.e. how many cores go to self-play.
   * ``actor_games``  -- concurrent games *inside* each process. Above 1 the
     process interleaves that many games on threads and serves them from a single
-    batched forward (``infer.InferenceBatcher``), about 1.3x the moves per
-    process with 4 games. Total concurrent games is the product.
+    batched forward (``infer.InferenceBatcher``). Total concurrent games is the product.
+With ``actor_device = "cuda"`` that forward runs on the learner's GPU. A few processes with
+many games each then play several times as much as one process per core.
 Weights reach every actor through one shared slab (``weights.WeightBus``) rather
 than one pickle per actor, so broadcast cost no longer grows with actor count.
 
@@ -108,12 +109,12 @@ def load_resume(
 def actor_loop(actor_id, bus: WeightBus, cfg: Config, traj_q, stop_event,
                pause_event):
     torch.set_num_threads(1)  # one thread per actor: avoid oversubscription
-    device = torch.device("cpu")
-    net = make_net(cfg.encoding, cfg.network)
+    device = torch.device(cfg.train.actor_device)
+    net = make_net(cfg.encoding, cfg.network).to(device)
     bus.wait_for_weights(net)
     net.eval()
 
-    if max(1, cfg.train.actor_games) > 1:
+    if cfg.train.actor_games > 1 or device.type != "cpu":
         _batched_actor_loop(net, device, cfg, traj_q, stop_event, pause_event, bus)
         return
 
@@ -141,7 +142,7 @@ def _batched_actor_loop(net, device, cfg: Config, traj_q, stop_event, pause_even
     in flight. A game therefore still sees one consistent set of weights per
     decision, exactly as in the one-game loop.
     """
-    n_games = cfg.train.actor_games
+    n_games = max(1, cfg.train.actor_games)
     batcher = InferenceBatcher(
         net, device,
         max_batch=resolve_batch_size(cfg),

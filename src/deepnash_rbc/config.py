@@ -259,10 +259,13 @@ class TrainConfig:
     async_actors: int = 16  # persistent CPU self-play workers
     # Concurrent self-play games per actor PROCESS. Above 1 the actor plays this
     # many games on as many threads, and one batched forward answers all of them
-    # (see infer.py). 4 games give a process about 1.3x the moves. Total
-    # concurrent games is async_actors * actor_games. Bench it on the training
-    # box (deepnash-bench --actor-games).
+    # (see infer.py). Total concurrent games is async_actors * actor_games. Bench it
+    # on the training box (deepnash-bench --actor-games).
     actor_games: int = 1
+    # Where the self-play processes calculate the network. On the "cpu" that is over 90% of
+    # their work. With "cuda" they share the learner's GPU, and a few processes with many
+    # games each (actor_games 64) play several times as much as all cores together.
+    actor_device: str = "cpu"
     # Cap on requests per batched forward; 0 => actor_games (batch everything
     # that is in flight). Lower it to trade throughput for fresher weights.
     actor_max_batch: int = 0

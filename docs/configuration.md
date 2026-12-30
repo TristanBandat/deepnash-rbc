@@ -68,7 +68,9 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `buffer_capacity` | 4096 | Trajectories kept |
 | `async_actors` | 16 | Processes that play. Also `--async-actors` |
 | `actor_games` | 1 | Games per process. Also `--actor-games` |
+| `actor_device` | `cpu` | Where these processes calculate the network. With `cuda` and 64 games each, a few processes play several times as much as all cores ([training](training.md#using-the-machine-well)) |
 | `max_batch_frames` | 0 | Memory limit for sequence models; 0 is none |
+| `drain_per_cycle` | 64 | The most new trajectories a learning step takes from self-play |
 | `weight_broadcast_every` | 20 | Steps between new weights for the actors |
 | `length_bucket_pool` | 1 | Above 1, each batch holds games of similar length, which saves padding for sequence models |
 | `checkpoint_every` | 10,000 | Steps between checkpoints |

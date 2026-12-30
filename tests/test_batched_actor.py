@@ -13,6 +13,7 @@ worthless if it quietly changes the behavior policy:
 
 from __future__ import annotations
 
+import copy
 import threading
 
 import pytest
@@ -232,3 +233,30 @@ def test_single_positions_use_the_current_weights(arch):
     opt.step()
     check(net)
     assert torch.equal(check(twin)[2], first[2])
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("arch", ["resnet", "lstm", "xlstm"])
+def test_batches_on_a_gpu_answer_like_the_cpu(arch):
+    """train.actor_device "cuda": the games get their answers on the CPU, the same up to
+    rounding, and their states stay on the GPU between the steps."""
+    net, cfg = _net(arch)
+    channels = FRAME_CHANNELS * (cfg.encoding.history if arch == "resnet" else 1)
+    frames = torch.randn(3, 1, channels, 8, 8, generator=torch.manual_seed(1))
+    batcher = InferenceBatcher(copy.deepcopy(net).cuda(), torch.device("cuda"), max_batch=1)
+    shared, state, state_gpu = BatchedNet(batcher), None, None
+    try:
+        for x in frames:
+            if net.is_temporal:
+                with torch.no_grad():
+                    *want, state = net.step(x, state)
+                *got, state_gpu = shared.step(x, state_gpu)
+            else:
+                with torch.no_grad():
+                    want = net(x)
+                got = shared(x)
+            for a, b in zip(got, want):
+                assert a.device.type == "cpu"
+                torch.testing.assert_close(a, b, atol=2e-4, rtol=2e-4)
+    finally:
+        batcher.stop()
