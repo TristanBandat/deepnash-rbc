@@ -182,7 +182,8 @@ def pair_table(rows: list[dict]) -> list[dict]:
 
 
 def collect(folder: Path) -> None:
-    """Download the finished chunks and rate them together with the leaderboard's games."""
+    """Download the finished chunks and rate them together with the leaderboard's games.
+    Players that are not in those, from before a new leaderboard was started, are left out."""
     parts = folder / "leaderboard_fow_all"
     parts.mkdir(exist_ok=True)
 
@@ -210,9 +211,11 @@ def collect(folder: Path) -> None:
     with (folder / B.GAMES).open() as f:
         add(f)
     base = len(rows)
+    known = {r[side] for r in rows for side in ("white", "black")}
     for path in sorted(parts.glob("*.jsonl.gz")):
         with gzip.open(path, "rt") as f:
             add(f)
+    rows = [r for r in rows if r["white"] in known and r["black"] in known]
     selection = json.loads((folder / B.SUMMARY).read_text())["selection"]
     print(f"{base} games of the leaderboard and {len(rows) - base} more")
     (folder / PAIRS).write_text(json.dumps(pair_table(rows)) + "\n")
@@ -251,8 +254,8 @@ def main() -> None:
         sys.exit("a chunk is queued or running already (see --status)")
     selection = json.loads((ROOT / "results" / B.SUMMARY).read_text())["selection"]
     players = L.players_of(selection, B.BOTS)
-    if args.start:  # the block numbers belong to the players of the first chunk
-        players = json.loads(chunks()[0].get_parameters_as_dict()["chunk"]["players"])
+    if args.start:  # the block numbers belong to the players of the round
+        players = json.loads(chunks()[-1].get_parameters_as_dict()["chunk"]["players"])
     tasks = schedule(players, B.n_openings())
     print(f"{len(players)} players, {len(tasks)} pairings to play, "
           f"{sum(len(g) for *_, g in tasks)} games, {-(-len(tasks) // BLOCK)} blocks")
