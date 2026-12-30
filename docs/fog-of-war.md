@@ -1,9 +1,8 @@
 # Fog of War
 
 The same agent can be trained on Fog of War chess, as played on Chess.com. This part
-is newer than the thesis and still being worked on. The strongest model so far is v0.136.0
-at 120,000 steps, an xLSTM with the [recommended settings](#recommended-settings) except the
-last one.
+is newer than the thesis and still being worked on. The strongest model so far is v0.139.0
+at 120,000 steps, an xLSTM with all of the [recommended settings](#recommended-settings).
 
 ```sh
 uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow_acpo_design.json --dry-run
@@ -31,6 +30,11 @@ Four settings make up the recipe. All are off by default, so switch them on in n
 
 Each row is compared with the settings of the rows above it. The second network makes a
 learner step take about twice as long, and it needs a smaller `train.max_batch_frames`.
+
+Training pays off for at least 120,000 steps: v0.139.0 scores 75 of 100 against itself at
+40,000. Without the last setting, v0.136.0 improved until about 200,000 steps and no
+further. On a server, let self-play [use the GPU](training.md#using-the-machine-well), which
+makes training about twice as fast.
 
 The network is an xLSTM with a memory of width 64 for every square
 (`network.token` `square`). With the first three settings, the ResNet scores 25 to 31 of 100
@@ -82,11 +86,12 @@ The [campaigns](training.md#campaigns) so far, all in `sweeps/`:
 | `sweep_fow_aligned.json` | 3 | Do the xLSTM of v0.92.0 and the ResNet of v0.66.0 learn more if every move is scored at the square it starts from (`network.aligned_moves`)? |
 | `sweep_fow_q_critic.json` | 2 | Does the corrected xLSTM learn more if a second network scores every legal move (`rnad.q_critic`)? Short tests |
 | `sweep_fow_q_correction_120k.json` | 2 | The second network together with the played move's result (`rnad.q_correction`): longer, and a second seed |
-| `sweep_fow_q_correction_own_view.json` | 2 | That recipe with the board turned to the player's own side: a second seed, and longer |
+| `sweep_fow_q_correction_own_view.json` | 4 | That recipe with the board turned to the player's own side: a second seed, and longer |
 | `sweep_fow_resnet_130k.json` | 1 | Is the xLSTM still ahead of the ResNet after the same training time? |
 | `sweep_fow_q_correction_240k.json` | 1 | Does even longer training help that recipe? |
 | `sweep_fow_q_correction_design.json` | 6 | Which setting learns most with that recipe? Short runs: the board turned to the player's own side, the ResNet, `c_clip` 0.3, a deeper encoder, one memory for the whole board, or larger squares |
 | `sweep_fow_acpo_design.json` | 4 | What still helps on top of the full recipe, with the board turned to the player's own side? Short runs: `c_clip` 0.3, one memory for the whole board, larger squares, or an LSTM |
+| `sweep_fow_games_per_step.json` | 1 | Does the full recipe learn more with 40 instead of 20 new games per learner step? |
 
 **Diagnosis only**
 
