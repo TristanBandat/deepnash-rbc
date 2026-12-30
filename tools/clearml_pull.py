@@ -17,8 +17,8 @@ result files are downloaded again, so it is safe to rerun.
     uv run --extra clearml python tools/clearml_pull.py --ladder-only
 
 Without versions, only completed Fog of War runs are taken (``--variant rbc``
-for the others), and those without checkpoints on the server are skipped; a version
-given by name may still be training. The local ladder
+for the others); a version given by name may still be training. Checkpoints that are
+no longer on the server (tools/clearml_cleanup.py) are skipped. The local ladder
 file is replaced only if the server's one contains all of its games.
 
 The server is asked about all versions at once, in threads. Checkpoints are
@@ -54,11 +54,13 @@ def missing_steps(vdir: Path, steps) -> list[int]:
 def pull_version(spec: str, root: Path, dry_run: bool, models: dict,
                  tasks: list[dict]) -> None:
     version, _, step = spec.lstrip("v").partition("@")
+    # tools/clearml_cleanup.py deletes checkpoints on the server, so a missing one is fine
     if not models:
-        raise SystemExit(f"v{version} has no checkpoints on the ClearML server")
+        print(f"v{version}: skipped, no checkpoints on the server")
+        return
     if step and int(step) not in models:
-        raise SystemExit(f"v{version} has no checkpoint at step {step} "
-                         f"(has {sorted(models)})")
+        print(f"v{version}: skipped step {step}, not on the server (has {sorted(models)})")
+        return
     vdir = root / f"v{version}"
     todo = missing_steps(vdir, [int(step)] if step else models)
     pinned = all((vdir / f).exists() for f in ("config.json", "clearml_task.json"))
@@ -147,13 +149,15 @@ def main() -> int:
             key=_version_key)
         for spec in specs:
             version = spec.lstrip("v").partition("@")[0]
-            if variant_of.get(version, args.variant) != args.variant:
+            if version not in variant_of:
+                ap.error(f"there is no run v{version} on the server")
+            if variant_of[version] != args.variant:
                 ap.error(f"v{version} is a {variant_of[version]} run: "
                          f"add --variant {variant_of[version]}")
         with ThreadPoolExecutor(LOOKUPS) as pool:
             found = list(pool.map(
                 lambda spec: store.version_models(spec.partition("@")[0], tasks), specs))
-        if not args.versions:  # tools/clearml_cleanup.py deletes all checkpoints of weak runs
+        if not args.versions:  # one line for all runs that were deleted
             empty = [spec for spec, models in zip(specs, found) if not models]
             if empty:
                 print(f"skipped {len(empty)} run(s) without checkpoints on the server "

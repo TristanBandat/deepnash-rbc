@@ -43,8 +43,10 @@ def test_pull_version_fetches_only_missing_steps(tmp_path, monkeypatch):
     assert calls == []
     P.pull_version("v0.1.0", tmp_path, False, models, [])
     assert calls == [("0.1.0", [20])]
-    with pytest.raises(SystemExit):
-        P.pull_version("v0.1.0@30", tmp_path, False, models, [])
+    # deleted on the server
+    P.pull_version("v0.1.0@30", tmp_path, False, models, [])
+    P.pull_version("v0.2.0", tmp_path, False, {}, [])
+    assert len(calls) == 1
 
 
 def test_default_takes_completed_runs_of_the_variant(monkeypatch):
@@ -71,6 +73,9 @@ def test_default_takes_completed_runs_of_the_variant(monkeypatch):
     pulled.clear()
     assert P.main() == 0
     assert pulled == [("0.4.0", {1: "0.4.0"})]
+    monkeypatch.setattr(sys, "argv", ["clearml_pull.py", "v9.9.9"])
+    with pytest.raises(SystemExit):  # never existed
+        P.main()
 
 
 @pytest.mark.parametrize("local, ok, summary", [
