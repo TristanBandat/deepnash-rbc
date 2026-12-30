@@ -2,7 +2,7 @@
 
 The same agent can be trained on Fog of War chess, as played on Chess.com. This part
 is newer than the thesis and still being worked on. The strongest model so far is v0.139.0
-at 120,000 steps, an xLSTM with all of the [recommended settings](#recommended-settings).
+at 200,000 steps, an xLSTM with all of the [recommended settings](#recommended-settings).
 
 ```sh
 uv run python scripts/train_campaign.py --sweep sweeps/sweep_fow_acpo_design.json --dry-run
@@ -31,10 +31,11 @@ Four settings make up the recipe. All are off by default, so switch them on in n
 Each row is compared with the settings of the rows above it. The second network makes a
 learner step take about twice as long, and it needs a smaller `train.max_batch_frames`.
 
-Training pays off for at least 120,000 steps: v0.139.0 scores 75 of 100 against itself at
-40,000. Without the last setting, v0.136.0 improved until about 200,000 steps and no
-further. On a server, let self-play [use the GPU](training.md#using-the-machine-well), which
-makes training about twice as fast.
+Training pays off until about 160,000 steps. At 120,000, v0.139.0 scores 75 of 100 against
+itself at 40,000. At 200,000 it scores 57 against itself at 120,000, but only 51
+against itself at 160,000. v0.136.0, trained without the last setting, stopped improving at a
+similar point. On a server, let self-play
+[use the GPU](training.md#using-the-machine-well), which makes training about twice as fast.
 
 The network is an xLSTM with a memory of width 64 for every square
 (`network.token` `square`). With the first three settings, the ResNet scores 25 to 31 of 100
