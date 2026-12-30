@@ -238,11 +238,16 @@ class ProgressReporter:
     The rate is measured over the last ``window`` seconds, so a slow start or a
     pause (``train.idle_schedule``) stops counting once it is that far back. The
     task is written at most every ``every_s`` seconds, and once more at the end.
+
+    With ``from_first`` the bar starts at 0 at the first count, for a run that goes on from
+    an earlier one. The property ``progress`` still counts everything.
     """
 
     def __init__(self, task, total: int, unit: str = "steps", window: float = 900.0,
-                 every_s: float = 60.0, clock=time.monotonic, now=datetime.now):
+                 every_s: float = 60.0, clock=time.monotonic, now=datetime.now,
+                 from_first: bool = False):
         self.task = task
+        self.start: Optional[int] = None if from_first else 0
         self.total = max(1, int(total))
         self.unit = unit
         self.window = window
@@ -264,6 +269,8 @@ class ProgressReporter:
     def update(self, done: int) -> None:
         if self._broken:
             return
+        if self.start is None:
+            self.start = min(done, self.total - 1)
         t = self.clock()
         self.samples.append((t, done))
         # keep one sample at or beyond the window edge, so the window is full
@@ -288,7 +295,8 @@ class ProgressReporter:
                 .strftime("%Y-%m-%d %H:%M %Z"),
             )
         try:
-            self.task.set_progress(int(min(100, max(0, done * 100 // self.total))))
+            share = (done - self.start) * 100 // (self.total - self.start)
+            self.task.set_progress(int(min(100, max(0, share))))
             self.task.set_user_properties(**props)
         except Exception as e:  # tracking must never stop the work
             self._broken = True
@@ -317,7 +325,7 @@ class TrainingTracker(NullTracker):
         self.logger = task.get_logger()
         self.upload = upload
         self.every = train_every()
-        self.progress = ProgressReporter(task, total_steps) if total_steps else None
+        self.progress = ProgressReporter(task, total_steps, from_first=True) if total_steps else None
         self._broken = False
 
     def log_metrics(self, record: dict) -> None:

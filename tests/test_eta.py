@@ -127,3 +127,12 @@ def test_a_continued_run_has_the_settings_of_its_version():
     job = job_of(more, runs, "gpu", "queued", now)
     assert (job.name, job.done, job.total) == ("more", 40000, 130000)
     assert job.key == job_of(first, runs, "gpu", "queued", now).key
+
+
+def test_the_bar_of_a_continued_run_starts_at_zero():
+    task = FakeTask()
+    rep = tracking.ProgressReporter(task, total=200, every_s=0, from_first=True)
+    for done in (100, 150, 200):
+        rep.update(done)
+    assert task.progress == [0, 50, 100]
+    assert task.props["progress"] == "200/200"
