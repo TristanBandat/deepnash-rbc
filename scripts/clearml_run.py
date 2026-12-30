@@ -141,6 +141,12 @@ def checked(runs: list["C.Run"], sources: dict) -> bool:
         if sources[run.name]:
             base = sources[run.name].overrides
         elif src:
+            try:  # a copy on this computer does not help the server
+                store.resolve_source(src)
+            except RuntimeError as e:
+                print(f"{run.name}: {e}")
+                good = False
+                continue
             version = src.lstrip("v").split("@", 1)[0]
             root = Path(__file__).resolve().parents[1] / "checkpoints"
             base = {k: C.fmt_set_value(v) for k, v in C.pinned_flat(version, root).items()}

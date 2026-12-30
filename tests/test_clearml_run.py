@@ -80,3 +80,15 @@ def test_fixed_version_must_be_free(monkeypatch):
     assert R.fixed_version("0.9.0", "x") == "0.9.0"  # the task itself, started again
     with pytest.raises(SystemExit):
         R.fixed_version("0.9.0", "me")
+
+
+def test_nothing_is_queued_if_the_server_lacks_the_source(tmp_path, created, monkeypatch):
+    def missing(spec):
+        raise RuntimeError(f"{spec} is not on the server")
+
+    monkeypatch.setattr(R.store, "resolve_source", missing)
+    args = _sweep(tmp_path, [{"name": "a", "from": "v0.1.0@10", "overrides": {}}])
+    args.no_check = False
+    with pytest.raises(SystemExit):
+        R.enqueue(args)
+    assert not created
