@@ -272,8 +272,8 @@ game:
 - `--actor-games`: games per process, which share one network call. On the CPU, 4 games
   make a process at most a third faster, and slower if all cores are busy.
 - `train.drain_per_cycle`: the most new trajectories a learner step takes. If self-play
-  delivers more, every step gets exactly this many, and runs stay comparable however busy
-  the computer is.
+  delivers more, it pauses from time to time. Every step then gets exactly this many, and
+  runs stay comparable however busy the computer is.
 - `train.max_batch_frames`: limits GPU memory for the sequence models by splitting
   large batches. The result stays the same.
 

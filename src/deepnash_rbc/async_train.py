@@ -152,15 +152,25 @@ def _batched_actor_loop(net, device, cfg: Config, traj_q, stop_event, pause_even
     decision, exactly as in the one-game loop.
     """
     n_games = max(1, cfg.train.actor_games)
+
+    def should_stop() -> bool:
+        return stop_event.is_set() or pause_event.is_set()
+
+    def before_batch() -> None:
+        # If the learner has enough games waiting, all games of this process pause here
+        # together. Those that finish would wait anyway (see deliver), and the others would
+        # go on in ever smaller batches, which take the learner's GPU far more time.
+        if traj_q.full():
+            while traj_q.qsize() > cfg.train.traj_queue_size // 2 and not should_stop():
+                time.sleep(0.01)
+        bus.load_into(net)
+
     batcher = InferenceBatcher(
         net, device,
         max_batch=resolve_batch_size(cfg),
         max_wait_s=cfg.train.actor_batch_wait_ms / 1000.0,
-        on_batch=lambda: bus.load_into(net),
+        on_batch=before_batch,
     )
-
-    def should_stop() -> bool:
-        return stop_event.is_set() or pause_event.is_set()
 
     try:
         while not stop_event.is_set():

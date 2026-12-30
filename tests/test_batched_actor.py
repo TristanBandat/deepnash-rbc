@@ -14,11 +14,14 @@ worthless if it quietly changes the behavior policy:
 from __future__ import annotations
 
 import copy
+import queue
 import threading
+import time
 
 import pytest
 import torch
 
+from deepnash_rbc.async_train import _batched_actor_loop
 from deepnash_rbc.config import Config
 from deepnash_rbc.encoding.observation import FRAME_CHANNELS
 from deepnash_rbc.infer import BatchedNet, InferenceBatcher
@@ -260,3 +263,40 @@ def test_batches_on_a_gpu_answer_like_the_cpu(arch):
                 torch.testing.assert_close(a, b, atol=2e-4, rtol=2e-4)
     finally:
         batcher.stop()
+
+
+def test_all_games_pause_while_the_learner_has_enough():
+    """Without a pause the unfinished games would go on in small batches, which take much of
+    the learner's GPU."""
+    net, cfg = _net("lstm")
+    cfg.train.actor_games, cfg.train.traj_queue_size = 3, 4
+    calls = []
+    step = net.step_batched
+    net.step_batched = lambda x, states: calls.append(len(x)) or step(x, states)
+    games: queue.Queue = queue.Queue(maxsize=4)
+    stop, pause = threading.Event(), threading.Event()
+
+    class Bus:
+        def load_into(self, net):
+            pass
+
+    actor = threading.Thread(target=_batched_actor_loop, daemon=True, args=(
+        net, torch.device("cpu"), cfg, games, stop, pause, Bus()))
+    actor.start()
+
+    def wait_until(condition):
+        end = time.monotonic() + 30
+        while not condition():
+            assert time.monotonic() < end, "took too long"
+            time.sleep(0.01)
+
+    wait_until(games.full)
+    time.sleep(0.2)  # a batch that had begun is finished
+    before = len(calls)
+    time.sleep(0.3)
+    assert len(calls) == before
+    games.get(), games.get()  # half of the queue is free again
+    wait_until(lambda: len(calls) > before)
+    stop.set()
+    actor.join(timeout=10)
+    assert not actor.is_alive()
