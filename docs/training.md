@@ -268,7 +268,9 @@ game:
 
 - `train.actor_device`: `cuda` lets the processes use the learner's GPU, the last three
   rows. It needs `train.actor_games` 64 or 128. More games in fewer processes leave more of
-  the GPU to the learner.
+  the GPU to the learner. They also
+  need more memory: 7 processes with 128 games and the learner take 32 GB with the usual xLSTM,
+  and a larger network ran out of 44 GB. Use 64 games for those.
 - `--async-actors`: the number of processes. On the CPU each needs a core, and beyond some
   number, 24 here, they only slow each other and the learner down.
 - `--actor-games`: games per process, which share one network call. On the CPU, 4 games

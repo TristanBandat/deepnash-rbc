@@ -1,5 +1,5 @@
 {
-  "_comment": "What still helps on top of the full recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1, network.own_view)? 40k steps, compared with v0.139.0 (seed 0) and v0.141.0 (seed 1) at the same step. Each run changes one thing: c_clip 0.3, which gained a little without own_view (v0.142.0), one memory for the whole board instead of one per square (flatten), squares of 128 instead of 64, or an LSTM instead of the xLSTM. One seed each: a clear lead gets a second seed, or a longer run at night, before it counts. The controls got 20 new trajectories per learner step from 16 processes. Self-play now uses the GPU and delivers more, so train.drain_per_cycle keeps these runs at the same 20. c_clip 0.3 (v0.145.0) scored 57 [52, 62] and 56 [51, 61] of 100 against the two controls, so it gets a second seed.",
+  "_comment": "What still helps on top of the full recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1, network.own_view)? 40k steps, compared with v0.139.0 (seed 0) and v0.141.0 (seed 1) at the same step. Each run changes one thing: c_clip 0.3, which gained a little without own_view (v0.142.0), one memory for the whole board instead of one per square (flatten), squares of 128 instead of 64, or an LSTM instead of the xLSTM. One seed each: a clear lead gets a second seed, or a longer run at night, before it counts. The controls got 20 new trajectories per learner step from 16 processes. Self-play now uses the GPU and delivers more, so train.drain_per_cycle keeps these runs at the same 20. c_clip 0.3 (v0.145.0) scored 57 [52, 62] and 56 [51, 61] of 100 against the two controls, so it gets a second seed. The sq128 run plays 64 instead of 128 games per process to save GPU memory.",
   "runs": [
     {
       "name": "fow-xlstm-mixed-sq64-acpo-cclip03-40k-s0",
@@ -101,9 +101,9 @@
         "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
         "network.own_view": true,
-        "train.async_actors": 7,
+        "train.async_actors": 8,
         "train.drain_per_cycle": 20,
-        "train.actor_games": 128,
+        "train.actor_games": 64,
         "train.actor_device": "cuda"
       }
     },
