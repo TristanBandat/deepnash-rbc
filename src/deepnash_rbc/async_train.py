@@ -32,6 +32,7 @@ Run:  uv run deepnash-train-async   (or: python -m deepnash_rbc.async_train)
 
 from __future__ import annotations
 
+import math
 import os
 import queue
 import sys
@@ -283,6 +284,21 @@ class BatchPrefetcher:
 
 
 # -- learner (main process) --------------------------------------------------
+def check_losses(stats: Dict) -> None:
+    """Stop a run whose training broke down. Without this it goes on to its last step."""
+    bad = {k: v for k, v in stats.items() if isinstance(v, float) and not math.isfinite(v)}
+    if bad:
+        raise FloatingPointError(f"training broke down at step {stats['steps']}: {bad}")
+
+
+def check_weights(nets: Dict[str, Optional[torch.nn.Module]], step: int) -> None:
+    """Never save a checkpoint with invalid numbers: the last good one is worth more."""
+    for name, module in nets.items():
+        for key, x in (module.state_dict() if module is not None else {}).items():
+            if x.is_floating_point() and not bool(torch.isfinite(x).all()):
+                raise FloatingPointError(f"invalid numbers in {name}.{key} at step {step}")
+
+
 def run_async(cfg: Config | None = None) -> None:
     cfg = apply_variant(cfg or Config())
     if cfg.train.fow_opening_file:
@@ -350,6 +366,7 @@ def run_async(cfg: Config | None = None) -> None:
         bus.publish(net)
 
     def _save_checkpoint(note: str = ""):
+        check_weights({"net": net, "reg_net": learner.reg_net, "critic": learner.critic}, step)
         path = checkpoint_path(cfg.train.checkpoint_dir, step, prefix="deepnash_async")
         torch.save({"net": net.state_dict(), "step": step,
                     "opt": learner.opt.state_dict(),
@@ -441,6 +458,7 @@ def run_async(cfg: Config | None = None) -> None:
             if stats:
                 last = stats
                 step = last["steps"]
+                check_losses(last)
                 # game statistics every GAME_STATS_EVERY steps keep the JSONL small
                 stats_of_games = game_stats.summary() if step % GAME_STATS_EVERY == 0 else {}
                 metrics.log({"step": step, "type": "train", "drained": drained,
