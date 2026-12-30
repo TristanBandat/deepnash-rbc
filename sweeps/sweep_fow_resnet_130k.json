@@ -1,13 +1,15 @@
 {
-  "_comment": "Is the xLSTM still ahead of the ResNet after the same training time? With the best recipe the ResNet (v0.140.0) needs 33 minutes for 40k steps and the xLSTM 109, and at 40k steps it scored 25 to 32 of 100 against the xLSTM runs. It is trained on in place to 130k steps, about the time of 40k steps of the xLSTM. Controls: v0.134.2, v0.136.0 and v0.139.0 at 40k (same time), and v0.134.2 and v0.136.0 at 120k (same steps). The first 40k steps had 10 new trajectories per step from 16 processes, these have 20 from 40 processes, like the xLSTM runs.",
+  "_comment": "Is the xLSTM still ahead of the ResNet after the same training time? With the best recipe the ResNet (v0.140.0) needs 33 minutes for 40k steps and the xLSTM 109, and at 40k steps it scored 25 to 32 of 100 against the xLSTM runs. It is trained on in place to 130k steps, about the time of 40k steps of the xLSTM. Controls: v0.134.2, v0.136.0 and v0.139.0 at 40k (same time), and v0.134.2 and v0.136.0 at 120k (same steps). The first 40k steps had 10 new trajectories per step from 16 processes, these have 20 (train.drain_per_cycle) from self-play on the GPU, like the xLSTM runs.",
   "runs": [
     {
       "name": "fow-resnet-h8-critic-corrected-s0-130k",
       "resume": "v0.140.0",
       "overrides": {
         "train.total_iters": 130000,
-        "train.async_actors": 40,
-        "train.drain_per_cycle": 20
+        "train.async_actors": 8,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 64,
+        "train.actor_device": "cuda"
       }
     }
   ]

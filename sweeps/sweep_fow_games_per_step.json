@@ -1,8 +1,8 @@
 {
-  "_comment": "Does the learner profit from more new games per step? Until now 16 processes played, which gave a step 10 to 23 new trajectories (one side of a game each), and the buffer of 4096 held the games of the last 200 steps. Here 40 of the 64 cores play and deliver as many as they can, at most 64 per step. The rest is the best recipe, so the controls are v0.139.0 (seed 0) and v0.141.0 (seed 1) at 40k steps, with 20 per step.",
+  "_comment": "How many new games does a learner step need? A step trains on 32 trajectories (one side of a game each) from the buffer, and the best recipe got 20 new ones per step (v0.139.0, v0.141.0; about 6 steps per second). Self-play on the GPU (train.actor_device) can deliver twice as many, which fills the buffer of 4096 with games of the last 100 steps instead of 200. train.drain_per_cycle is the most a step takes. The rest is the recipe of v0.139.0 (seed 0), so compare with it and v0.141.0 (seed 1) at 40k steps.",
   "runs": [
     {
-      "name": "fow-xlstm-mixed-sq64-acpo-more-games-40k-s0",
+      "name": "fow-xlstm-mixed-sq64-acpo-40-games-40k-s0",
       "overrides": {
         "encoding.variant": "fow",
         "encoding.history": 1,
@@ -30,8 +30,10 @@
         "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
         "network.own_view": true,
-        "train.async_actors": 40,
-        "train.drain_per_cycle": 64
+        "train.async_actors": 16,
+        "train.drain_per_cycle": 40,
+        "train.actor_games": 64,
+        "train.actor_device": "cuda"
       }
     }
   ]
