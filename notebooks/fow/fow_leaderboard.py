@@ -60,7 +60,7 @@ def _(mo):
     - **Unfamiliar openings**: positions the models never trained from. The fairer test.
     - **Normal start**: here a model can win with a few memorised lines.
 
-    The charts show the models **after the fix** of the move output (*[a]* in the name). Those from
+    The charts show the models **after the fix** of the move output (*a* in the brackets of the name). Those from
     before it have the same charts in a section of their own at the end. In both, points count
     the games against the other models **of that section**, so the two cannot be compared.
     *Who beats whom?* shows how the new ones do against the old ones.

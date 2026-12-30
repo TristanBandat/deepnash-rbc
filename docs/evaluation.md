@@ -38,6 +38,29 @@ results file. Each checkpoint's Elo also goes to its training run's task as
 `ladder/elo`. `--leaderboard-only --clearml` refreshes those numbers without
 playing.
 
+## Which checkpoints to keep
+
+The rating of a single checkpoint is off by up to 100 Elo, while neighbours differ by about
+30. So `analysis/checkpoint_bands.py` fits a smooth curve through the ratings of a run and
+judges every checkpoint by its own games and its neighbours together:
+
+- A checkpoint goes if it is almost surely more than 100 Elo behind the run's best.
+- The steps are split into bands in which the curve moves by at most 50 Elo. Each band keeps
+  its best checkpoint, the band with the run's best one keeps three.
+- The last checkpoint always stays, so that the run can be trained further.
+
+With `--per-run`, `scripts/clearml_ladder.py` first plays 2 games per pairing with every new
+checkpoint, and the rest only with those worth keeping. To delete the others from the ClearML
+server:
+
+```sh
+uv run --extra clearml --group notebooks python tools/clearml_cleanup.py           # dry run
+uv run --extra clearml --group notebooks python tools/clearml_cleanup.py --delete
+```
+
+The dry run lists every checkpoint with the reason and draws all runs into
+`runs/cleanup/checkpoints.png`. Runs in use are left alone, and local copies are never deleted.
+
 ## Second leaderboard
 
 The tournament plays a new run against a few opponents, always from the normal start,
@@ -45,7 +68,7 @@ where many games repeat one memorised line. `tools/leaderboard.py` is a smaller 
 stricter comparison for Fog of War:
 
 - Each run enters with three checkpoints: the last one and its two best others in the
-  tournament. A run keeps them once it has entered.
+  tournament. A run keeps them until it is trained further, then they are chosen again.
 - All of them play each other and the bots, 8 games per pairing from the normal start.
 - They also play from the held-out openings in `openings/fow_balanced_test.txt`, with
   both colours and never against their own run: 10 of the 100 openings per pairing,
@@ -66,8 +89,8 @@ error bars and every single checkpoint are at the end, under Details.
 
 ### Names of the models
 
-The notebooks name a model after its settings, for example `xLSTM square 64 enc8 [acpo]`: network,
-tokens, size, and whatever differs from the usual settings. The letters in brackets are the parts of
+The notebooks name a model after its settings, for example `xLSTM enc8 [acpo s64]`: network,
+and whatever differs from the usual settings. The letters in brackets are the parts of
 the recipe that have proven themselves:
 
 | Letter | Meaning | Setting |
@@ -77,9 +100,19 @@ the recipe that have proven themselves:
 | `p` | played result: how the played move turned out corrects the critic's scores | `rnad.q_correction` |
 | `o` | own view: the board is turned to the player's own side | `network.own_view` |
 
+After the letters comes what the memory works on, and how wide it is:
+
+| Code | Meaning | Setting |
+|---|---|---|
+| `s64` | one memory for every square, 64 wide | `network.token` square, `network.square_dim` 64 |
+| `f` | one memory for the board, which is flattened | `network.token` flatten |
+| `m` | one memory for the board, from the mean over the squares | `network.token` mean |
+
+`f` and `m` alone are 128 wide with 2 layers, `f256x4` is 256 wide with 4.
+
 What is still being tested is written out, such as `c_clip0.3` or `+openings`. Once it has proven itself,
 give it a letter in `CODES` in `notebooks/fow/fow_models.py` and a row here. Models from before the
-corrected move output have no brackets.
+corrected move output have no letters in the brackets.
 
 ### Files
 

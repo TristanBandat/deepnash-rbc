@@ -30,7 +30,13 @@ CODES = {
     "p": "**p**layed result, corrects the critic's scores with how the played move turned out",
     "o": "**o**wn view, the board is turned to the player's own side",
 }
-CODES_TEXT = "; ".join(f"*{letter}* = {text}" for letter, text in CODES.items())
+# What the memory works on. The number is its width, "f" and "m" alone are 128 wide with 2 layers.
+TOKENS = {
+    "s64": "one memory for every **s**quare, 64 wide",
+    "f": "one memory for the board, which is **f**lattened",
+    "m": "one memory for the board, from the **m**ean over the squares",
+}
+CODES_TEXT = "; ".join(f"*{code}* = {text}" for code, text in (CODES | TOKENS).items())
 
 # The results of the models from before the fix. They are complete: those models have left
 # the ladder and the leaderboard, which started again with the fixed ones on 29.12.2026.
@@ -39,7 +45,7 @@ ARCHIVE = "before_fix"
 
 def describe(version: str) -> Model:
     """What a run is, from its config. The name has everything that sets it apart from
-    other runs but the seed, e.g. ``xLSTM square 64 enc8 [ac] +openings``, so runs with the
+    other runs but the seed, e.g. ``xLSTM enc8 [ac s64] +openings``, so runs with the
     same name are seeds of one model. 4 encoder blocks, 2 mixer layers with square
     tokens, learning rate 1e-4 (CNN: 5e-5) and every option at its default are not
     mentioned. CNNs from before the fix of the move output that differ only in how they are
@@ -51,6 +57,7 @@ def describe(version: str) -> Model:
     net, rnad = cfg["network"], cfg["rnad"]
     arch = net.get("arch") or "resnet"
     token = "none" if arch == "resnet" else net.get("token", "mean")
+    size = ""
     if arch == "resnet":
         group = "CNN"
         name = f"CNN H{cfg['encoding']['history']} η{rnad['eta']:g}"
@@ -63,11 +70,10 @@ def describe(version: str) -> Model:
         else:
             name = arch.upper()
         group = f"{name} {token}"
-        if token == "square":
-            size = f"{net['square_dim']}" + (f"x{layers}" if layers != 2 else "")
-        else:
-            size = f"{net['mixer_dim']}x{layers}"
-        name = f"{group} {size}"
+        width = net["square_dim"] if token == "square" else net["mixer_dim"]
+        size = token[0]  # s, f or m
+        if token == "square" or width != 128 or layers != 2:
+            size += f"{width}" + (f"x{layers}" if layers != 2 else "")
         if net.get("enc_blocks", 4) != 4:
             name += f" enc{net['enc_blocks']}"
         usual_lr = 1e-4
@@ -86,8 +92,9 @@ def describe(version: str) -> Model:
         ("a", net.get("aligned_moves")), ("c", critic),
         ("p", critic and rnad.get("q_correction")),
         ("o", net.get("own_view"))) if on)
-    if codes:
-        name += f" [{codes}]"
+    inside = " ".join(filter(None, (codes, size)))
+    if inside:
+        name += f" [{inside}]"
     if cfg["train"].get("fow_opening_share"):
         name += " +openings" if cfg["train"].get("fow_opening_file") else " +random openings"
     if net.get("piece_head"):

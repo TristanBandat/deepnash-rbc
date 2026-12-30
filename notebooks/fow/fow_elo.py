@@ -752,7 +752,7 @@ def _(CODES_TEXT, mo):
     ## Models by group
 
     Up to v0.132 the networks read nearly every move's score from the wrong square. Models
-    **after the fix** (*[a]*) and **before the fix** are therefore apart, and only the first
+    **after the fix** (*a* in the brackets) and **before the fix** are therefore apart, and only the first
     are in the rest of this notebook. Pick the groups
     to show; a group is a network and how the board is turned into tokens for its mixer
     (mean, flatten or square, the CNNs have none).
