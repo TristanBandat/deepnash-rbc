@@ -79,6 +79,13 @@ def _(ROOT, mo):
 
 
 @app.cell
+def _(games_input, mo):
+    # When the file changes, every cell that names this runs again.
+    games_file = mo.watch.file(games_input.value)
+    return (games_file,)
+
+
+@app.cell
 def _(Counter, SimpleNamespace, bradley_terry, describe, judge_runs, math, pl, re):
     def rate(games):
         """Rate all players of these games together. ``ladder`` has one row per
@@ -152,15 +159,15 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, judge_runs, math, pl, r
 
 
 @app.cell
-def _(ARCHIVE, Path, games_input, json, rate):
+def _(ARCHIVE, Path, games_file, json, rate):
     def read_games(path):
         with open(path) as f:
             return [r for r in map(json.loads, f) if r["winner"] != "error"]
 
-    all_games = read_games(games_input.value)
+    _path = Path(games_file)
+    all_games = read_games(_path)
     full = rate(all_games)
     # The models from before the fix have a ladder of their own.
-    _path = Path(games_input.value)
     _path = _path.parent / ARCHIVE / _path.name
     before_games = read_games(_path) if _path.exists() else []
     before = rate(before_games) if before_games else None

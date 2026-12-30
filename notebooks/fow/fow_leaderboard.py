@@ -78,24 +78,37 @@ def _(ROOT, mo):
 
 
 @app.cell
-def _(ARCHIVE, Path, folder_input, json, mo):
-    _path = Path(folder_input.value) / "leaderboard_fow_summary.json"
+def _(Path, folder_input, mo):
+    # When one of these files changes, every cell that names it runs again.
+    _folder = Path(folder_input.value)
+    summary_file = mo.watch.file(_folder / "leaderboard_fow_summary.json")
+    games_file = mo.watch.file(_folder / "leaderboard_fow.jsonl")
+    misty_file = mo.watch.file(_folder / "leaderboard_fow_misty.jsonl")
+    pairs_file = mo.watch.file(_folder / "leaderboard_fow_all_pairs.json")
+    return games_file, misty_file, pairs_file, summary_file
+
+
+@app.cell
+def _(ARCHIVE, Path, json, mo, summary_file):
+    _path = Path(summary_file)
     mo.stop(not _path.exists(), mo.callout(mo.md(
         f"No `{_path.name}` here yet. Fetch it with "
         "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`, or make it "
         "with `uv run python tools/leaderboard.py`."), kind="warn"))
     summary = json.loads(_path.read_text())
     # The models from before the fix have left the leaderboard; this is its last state with them.
-    archive = Path(folder_input.value) / ARCHIVE
+    archive = _path.parent / ARCHIVE
     _path = archive / _path.name
     before = json.loads(_path.read_text()) if _path.exists() else None
     return archive, before, summary
 
 
 @app.cell
-def _(FAMILY, Path, archive, before, describe, folder_input, json, mo, pl, summary):
+def _(
+    FAMILY, Path, archive, before, describe, games_file, json, misty_file, mo, pl, summary,
+):
     # One row per game and side: who played whom, and the points.
-    _path = Path(folder_input.value) / "leaderboard_fow.jsonl"
+    _path = Path(games_file)
     mo.stop(not _path.exists(), mo.callout(mo.md(
         f"`{_path.name}` is missing. Fetch it with "
         "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`."), kind="warn"))
@@ -124,7 +137,7 @@ def _(FAMILY, Path, archive, before, describe, folder_input, json, mo, pl, summa
                 _rows += [(_r["board"], _w, _b, _p, _r["plies"], True),
                           (_r["board"], _b, _w, 1 - _p, _r["plies"], False)]
         # misty has a file of its own, with games against the models only
-        _misty = _from.with_name("leaderboard_fow_misty.jsonl")
+        _misty = _from.with_name(misty_file.name)
         for _line in _misty.read_text().splitlines() if _misty.exists() else []:
             _r = json.loads(_line)
             _w, _b = (p if p == "misty" else _entered.get(p) for p in (_r["white"], _r["black"]))
@@ -497,8 +510,8 @@ def _(mo):
 
 
 @app.cell
-def _(Path, archive, board_pick, folder_input, info, json, pl):
-    _path = Path(folder_input.value) / "leaderboard_fow_misty.jsonl"
+def _(Path, archive, board_pick, info, json, misty_file, pl):
+    _path = Path(misty_file)
     _rows = []
     for _from in (_path, archive / _path.name):  # tools/clearml_pull.py --ladder-only fetches it
         for _line in _from.read_text().splitlines() if _from.exists() else []:
@@ -961,7 +974,7 @@ def _(mo):
 
 @app.cell
 def _(
-    BOTS, NOTHING, Path, alt, board_pick, folder_input, info, json, mo, model_score, old, pl, sides,
+    BOTS, NOTHING, Path, alt, board_pick, info, json, mo, model_score, old, pairs_file, pl, sides,
 ):
     def show_pairs(names):
         """Points of every model against every other one."""
@@ -972,7 +985,7 @@ def _(
         _order = _nets + list(reversed(BOTS)) + ["all before the fix"]
         _runs = (sides.filter(pl.col("board") == board_pick.value).group_by("run", "rival")
                  .agg(pl.col("points").sum(), pl.len().cast(pl.Int64).alias("games")))
-        _path = Path(folder_input.value) / "leaderboard_fow_all_pairs.json"
+        _path = Path(pairs_file)
         if board_pick.value == "openings" and _path.exists():
             _all = pl.DataFrame(json.loads(_path.read_text())).filter(
                 pl.col("run").is_in(list(info)), pl.col("rival").is_in(list(info)))
