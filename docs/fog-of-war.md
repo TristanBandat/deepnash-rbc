@@ -92,6 +92,7 @@ The [campaigns](training.md#campaigns) so far, all in `sweeps/`:
 | `sweep_fow_q_correction_240k.json` | 1 | Does even longer training help that recipe? |
 | `sweep_fow_q_correction_design.json` | 6 | Which setting learns most with that recipe? Short runs: the board turned to the player's own side, the ResNet, `c_clip` 0.3, a deeper encoder, one memory for the whole board, or larger squares |
 | `sweep_fow_acpo_design.json` | 4 | What still helps on top of the full recipe, with the board turned to the player's own side? Short runs: `c_clip` 0.3, one memory for the whole board, larger squares, or an LSTM |
+| `sweep_fow_acpo_deeper_240k.json` | 1 | Does the full recipe get further with 8 instead of 4 encoder blocks over 240,000 steps? |
 | `sweep_fow_games_per_step.json` | 1 | Does the full recipe learn more with 40 instead of 20 new games per learner step? |
 
 **Diagnosis only**

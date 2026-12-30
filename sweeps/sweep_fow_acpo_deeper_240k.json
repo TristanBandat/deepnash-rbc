@@ -1,0 +1,40 @@
+{
+  "_comment": "Is the size of the network what limits the best recipe? With 4 encoder blocks it stops improving at about 160k steps: v0.139.0 at 200k scores 50.5 [45, 56] of 100 against its own 160k, and v0.136.0 (without network.own_view) at 240k 44 against its own 200k. At 40k steps 8 blocks brought nothing (v0.143.0). This run takes the full recipe with 8 blocks to 240k steps. Controls: v0.139.0 at 40k, 120k, 160k and 200k steps, and v0.141.0, the second seed.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-enc8-acpo-240k-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 8,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 240000,
+        "train.checkpoint_every": 10000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda"
+      }
+    }
+  ]
+}
