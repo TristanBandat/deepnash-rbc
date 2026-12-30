@@ -562,7 +562,6 @@ def _(baselines_lb):
         "#2a78d6", "#1baf7a", "#eda100", "#008300",
         "#4a3aa7", "#e34948", "#e87ba4", "#eb6834",
     ]
-    INK = "#0b0b0b"
     MUTED = "#898781"
     GRID = "#e1e0d9"
     REF = {  # baseline -> (color, linestyle)
