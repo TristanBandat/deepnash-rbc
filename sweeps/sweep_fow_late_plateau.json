@@ -1,0 +1,59 @@
+{
+  "_comment": "What stops the best recipe from improving after about 160k steps? v0.139.0 is trained on from 150k to 200k (160k is no longer on the server) with one change each: rnad.eta 0.2 instead of 0.5 (weaker regularization), rnad.c_clip 0.3 instead of 1 (ahead of both controls at 40k in two seeds), and a learning rate that falls to a tenth. Control: v0.139.0@200k, the same steps without a change (it scored 51 of 100 against its own 160k). Judge by direct games from the held-out openings against v0.139.0 at 160k and 200k and v0.136.0@200k. A winner scores at least 55 against the control and is repeated from v0.141.0 (seed 1). Short tests, so no rating games. Result of eta 0.2 (v0.150.1): 55.7 [52.6, 58.8] of 100 against the control, so it is repeated from v0.141.0; control there: v0.141.0@200k.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-late-eta02-s0",
+      "from": "v0.139.0@150000",
+      "bump": "patch",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.eta": 0.2
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-late-cclip03-s0",
+      "from": "v0.139.0@150000",
+      "bump": "patch",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.c_clip": 0.3
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-late-lrdecay-s0",
+      "from": "v0.139.0@150000",
+      "bump": "patch",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.lr_schedule": "wsd",
+        "rnad.lr_decay_start": 150000,
+        "rnad.lr_min": 1e-05
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-late-eta02-s1",
+      "from": "v0.141.0@150000",
+      "bump": "patch",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.eta": 0.2
+      }
+    }
+  ]
+}
