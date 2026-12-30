@@ -72,3 +72,25 @@ def test_slstm_loop_is_bit_identical(steps):
     want = slstm_forward(x, empty, recurrent, bias, slstm_pointwise_function_registry["slstm"])
     for a, b in zip(xlstm_ops.slstm_loop(x, empty, recurrent, bias), want):
         assert torch.equal(a, b)
+
+
+@pytest.mark.parametrize("gate", [2.0, -3.0, -8.0])
+def test_mlstm_gradients_stay_finite_when_much_is_forgotten(gate):
+    """Steps that are left out must not reach the gradient: over 80 steps their weight
+    overflows if the memory forgets a lot."""
+    torch.manual_seed(0)
+    B, H, T, D = 2, 2, 80, 4
+    base = [torch.randn(B, H, T, D) for _ in range(3)] + [
+        torch.randn(B, H, T, 1), torch.randn(B, H, T, 1) + gate]
+    out, grads = [], []
+    for fn, dtype in ((xlstm_ops.mlstm_sequence, torch.float32), (xlstm_ops.mlstm_sequence, torch.float64),
+                      (parallel_stabilized_simple, torch.float64)):
+        x = [b.to(dtype).requires_grad_() for b in base]
+        y = fn(*x, lower_triangular_matrix=torch.tril(torch.ones(T, T, dtype=torch.bool)))
+        grads.append(torch.autograd.grad(y.sum(), x))
+        out.append(y)
+    assert torch.allclose(out[1], out[2], rtol=1e-6, atol=1e-9)
+    for single, exact, package in zip(*grads):
+        assert single.isfinite().all() and exact.isfinite().all()
+        if package.isfinite().all():
+            assert torch.allclose(exact, package, rtol=1e-5, atol=1e-7)

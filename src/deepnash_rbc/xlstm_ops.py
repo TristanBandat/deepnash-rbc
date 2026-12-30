@@ -42,7 +42,9 @@ def mlstm_sequence(queries, keys, values, igate_preact, fgate_preact,
     forget = F.logsigmoid(fgate_preact).cumsum(-2)
     entry = igate_preact - forget
     peak = entry.cummax(-2).values
-    weight = torch.exp(entry.transpose(-2, -1) - peak)
+    # Never above 0 for the steps up to i. Later ones are left out below, but if their weight
+    # overflowed, the gradient would still be 0 * inf.
+    weight = torch.exp((entry.transpose(-2, -1) - peak).clamp(max=0))
     match = queries @ (keys / math.sqrt(queries.shape[-1])).transpose(-2, -1)
     match = (match * weight).tril()  # a step sees the steps up to itself
     total = torch.maximum(match.sum(-1, keepdim=True).abs(), torch.exp(-(forget + peak)))
