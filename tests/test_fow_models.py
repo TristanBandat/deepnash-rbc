@@ -55,8 +55,8 @@ def test_only_the_seed_is_left_out_of_the_name(name_of):
 def test_the_played_result_sets_critic_runs_apart(name_of):
     plain = name_of(network__aligned_moves=True, rnad__q_critic=True)
     played = name_of(network__aligned_moves=True, rnad__q_critic=True, rnad__q_correction=1.0)
-    assert plain.name == "xLSTM square 64 [ac]"
-    assert played.name == "xLSTM square 64 [acp]"
+    assert plain.name == "xLSTM [ac s64]"
+    assert played.name == "xLSTM [acp s64]"
     assert plain.group == played.group == "xLSTM square"
 
 
@@ -69,8 +69,8 @@ def test_the_fix_shows_in_a_field_and_not_in_the_group(name_of):
 def test_settled_parts_are_letters_and_what_is_tested_is_written_out(name_of):
     assert name_of(network__aligned_moves=True, network__own_view=True, network__enc_blocks=8,
                    rnad__q_critic=True, rnad__q_correction=1.0, train__fow_opening_share=0.5,
-                   ).name == "xLSTM square 64 enc8 [acpo] +random openings"
-    assert name_of().name == "xLSTM square 64"
+                   ).name == "xLSTM enc8 [acpo s64] +random openings"
+    assert name_of().name == "xLSTM [s64]"
 
 
 def test_every_letter_is_in_the_docs():
