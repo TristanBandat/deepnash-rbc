@@ -43,6 +43,8 @@ import argparse
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from typing import Dict, List, Optional
 
@@ -63,6 +65,48 @@ from .weights import WeightBus
 
 def _now() -> float:
     return time.perf_counter()
+
+
+_BUSY = """
+import sys, time
+time.sleep(max(0.0, float(sys.argv[1]) - time.time()))
+start, used, rounds = time.time(), time.process_time(), 0
+while time.time() - start < 2.0:
+    sum(range(20000))
+    rounds += 1
+print(rounds, time.process_time() - used, time.time() - start)
+"""
+
+
+def measure_cores(processes: int) -> tuple[float, float]:
+    """Keep ``processes`` processes busy for two seconds: ``(cores, speed)``, the CPU time
+    they got per second and how much they calculated, in thousands of rounds per second.
+
+    A container can show all cores of its computer and get only a share of them, which
+    ``os.cpu_count`` does not know. Processes beyond that share only slow each other down."""
+    begin = time.time() + 1.0 + processes / 32
+    procs = [subprocess.Popen([sys.executable, "-I", "-c", _BUSY, str(begin)],
+                              stdout=subprocess.PIPE, text=True) for _ in range(processes)]
+    out = [[float(x) for x in p.communicate()[0].split()] for p in procs]
+    return (round(sum(used / wall for _, used, wall in out), 1),
+            round(sum(rounds / wall for rounds, _, wall in out) / 1000, 1))
+
+
+def usable_cores() -> float:
+    """The cores this process and its children really get (see ``measure_cores``)."""
+    return measure_cores(os.cpu_count() or 1)[0]
+
+
+def _cpu_seconds(pids: List[int]) -> float:
+    """CPU time of these processes so far; 0 where Linux's /proc does not exist."""
+    ticks = 0
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                ticks += sum(int(x) for x in f.read().rsplit(")", 1)[1].split()[11:13])
+        except OSError:
+            pass
+    return ticks / os.sysconf("SC_CLK_TCK")
 
 
 def _sync(device: torch.device) -> None:
@@ -164,6 +208,8 @@ def measure_training(
             buffer.add(traj)
         return len(games)
 
+    pids = [os.getpid(), *(p.pid for p in procs)]
+    cpu = cpu_start = 0.0
     measuring = False
     warm_deadline = _now() + warmup_s
     measure_start = warm_deadline
@@ -176,6 +222,7 @@ def measure_training(
                 measuring = True       # window opens; accumulators already zero
                 measure_start = _now()
                 win_end = measure_start + measure_s
+                cpu_start = _cpu_seconds(pids)
             if measuring and t >= win_end:
                 break
             if not any(p.is_alive() for p in procs):
@@ -242,6 +289,7 @@ def measure_training(
                 buf_sum += filled
                 buf_min = min(buf_min, filled)
         wall = _now() - measure_start
+        cpu = _cpu_seconds(pids) - cpu_start
     finally:
         if prefetcher is not None:
             prefetcher.stop()
@@ -273,6 +321,7 @@ def measure_training(
         "learner_steps": steps,
         "steps_per_s": round(sps, 3),
         "traj_per_s": round(tps, 3),
+        "cores_used": round(cpu / wall, 1),
         "fresh_per_step": round(fresh, 3),
         # --- how off-policy the learner's data is (see off_policy_metrics) ---
         "horizon_steps": round(_horizon(cfg, fresh), 1),
@@ -470,7 +519,7 @@ def run_compare(cfg: Config, counts: List[int], warmup_s: float, measure_s: floa
     """A/B the legacy vs fast learner on the real training loop at each actor
     count, reporting the throughput win. Same data path, same actors -- only the
     learner step changes -- so the steps/s ratio isolates the learner speedup."""
-    cores = os.cpu_count() or 0
+    cores = usable_cores()
     device = resolve_device(cfg.train.device)
     print(f"[bench] COMPARE legacy vs fast learner  cores={cores} device={device} "
           f"counts={counts} warmup={warmup_s}s measure={measure_s}s")
@@ -506,7 +555,7 @@ def run_bench(cfg: Config, counts: List[int], warmup_s: float, measure_s: float,
               fresh_target: float, games_counts: Optional[List[int]] = None,
               horizon_target: Optional[float] = None,
               weights: Optional[str] = None) -> Dict:
-    cores = os.cpu_count() or 0
+    cores = usable_cores()
     device = resolve_device(cfg.train.device)
     games_counts = games_counts or [max(1, cfg.train.actor_games)]
     print(f"[bench] cores={cores} learner_device={device} counts={counts} "

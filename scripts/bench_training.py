@@ -26,18 +26,19 @@ import time
 
 import numpy as np
 
-LIMITS = [0, 1000, 400]
-BLOCK_COSTS = [400, 1600, 25600]  # besides the one in use
-ACTORS = [16, 32, 48]
+LIMITS = [0, 3000]
+BLOCK_COSTS = [6400, 100000]  # besides the one in use
+ACTORS = [12, 16, 20, 24]
+PROCESSES = [1, 8, 16, 24, 32, 64]  # to find out how many cores this computer really gives
 
 
 def bench(checkpoint: str, limits: list[int], block_costs: list[int], actors: list[int],
-          games: int, amp: bool) -> dict:
+          games: int, amp: bool, actor_device: str = "cpu", actor_games: int = 1) -> dict:
     os.environ.setdefault("CUDA_HOME", "/nonexistent")  # the xlstm package asks for it
     import torch
 
     from deepnash_rbc import network
-    from deepnash_rbc.bench import measure_training
+    from deepnash_rbc.bench import measure_cores, measure_training
     from deepnash_rbc.config import Config, NetworkConfig, RNaDConfig, apply_variant
     from deepnash_rbc.play_session import load_net
     from deepnash_rbc.rnad.trainer import RNaDLearner
@@ -51,6 +52,7 @@ def bench(checkpoint: str, limits: list[int], block_costs: list[int], actors: li
     cfg = apply_variant(Config(encoding=enc, network=NetworkConfig(**saved["net_cfg"]),
                                rnad=RNaDConfig(q_critic=True, q_correction=1.0, amp=amp)))
     computer = {"cpu": cpu_name(), "cores": os.cpu_count(),
+                "cores and speed by processes": {n: measure_cores(n) for n in PROCESSES},
                 "gpu": torch.cuda.get_device_name(), "ms per move, 1 core": move_time(cfg, net)}
     print(computer, flush=True)
     torch.manual_seed(0)
@@ -98,11 +100,12 @@ def bench(checkpoint: str, limits: list[int], block_costs: list[int], actors: li
     torch.cuda.empty_cache()
     cfg.train.max_batch_frames, network.BLOCK_COST = limits[0], in_use
     loop = []
+    cfg.train.actor_device, cfg.train.actor_games = actor_device, actor_games
     for n in actors:
         full = measure_training(cfg, n, warmup_s=12.0, measure_s=20.0, weights=checkpoint)
         loop.append({k: full[k] for k in (
-            "actors", "steps_per_s", "traj_per_s", "fresh_per_step", "gpu_step_ms", "host_ms",
-            "data_wait_frac")})
+            "actors", "steps_per_s", "traj_per_s", "cores_used", "fresh_per_step",
+            "gpu_step_ms", "host_ms", "data_wait_frac")})
         print(loop[-1], flush=True)
     return {"computer": computer, "learner": rows, "loop": loop}
 
@@ -145,7 +148,8 @@ def execute(task) -> None:
     results = bench(str(vdir / f"deepnash_async_v{version}_{step}.pt"),
                     [int(x) for x in p["limits"].split()],
                     [int(x) for x in p["block_costs"].split()],
-                    [int(x) for x in p["actors"].split()], int(p["games"]), amp=True)
+                    [int(x) for x in p["actors"].split()], int(p["games"]), amp=True,
+                    actor_device=p["actor_device"], actor_games=int(p["actor_games"]))
     task.upload_artifact("results", results, wait_on_upload=True)
 
 
@@ -156,7 +160,10 @@ def main() -> None:
     ap.add_argument("--limits", type=int, nargs="+", default=LIMITS)
     ap.add_argument("--block-costs", type=int, nargs="*", default=BLOCK_COSTS)
     ap.add_argument("--actors", type=int, nargs="*", default=ACTORS)
-    ap.add_argument("--games", type=int, default=100)
+    ap.add_argument("--actor-device", default="cpu", choices=["cpu", "cuda"],
+                    help="where the processes calculate the network")
+    ap.add_argument("--actor-games", type=int, default=1, help="games per process")
+    ap.add_argument("--games", type=int, default=100, help="games to time the learner with")
     ap.add_argument("--no-amp", action="store_true", help="needed on older GPUs")
     ap.add_argument("--queue", help="queue it on ClearML instead of running it here")
     ap.add_argument("--allow-dirty", action="store_true")
@@ -164,7 +171,7 @@ def main() -> None:
 
     if args.checkpoint and not args.queue:
         bench(args.checkpoint, args.limits, args.block_costs, args.actors, args.games,
-              not args.no_amp)
+              not args.no_amp, args.actor_device, args.actor_games)
         return
     from deepnash_rbc import clearml_queue as Q
     from deepnash_rbc import tracking
@@ -176,7 +183,9 @@ def main() -> None:
             {"bench": Q.str_params({"checkpoint": args.checkpoint, "games": args.games,
                                     "limits": " ".join(map(str, args.limits)),
                                     "block_costs": " ".join(map(str, args.block_costs)),
-                                    "actors": " ".join(map(str, args.actors))})},
+                                    "actors": " ".join(map(str, args.actors)),
+                                    "actor_device": args.actor_device,
+                                    "actor_games": args.actor_games})},
             args.queue, Q.git_source(args.allow_dirty), "testing", ["variant:fow", "queued"])
         print(f"task {tid} -> queue {args.queue}")
         return

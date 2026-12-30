@@ -505,7 +505,7 @@ class _XLSTMRecurrentMixer(_XLSTMMixer):
 
 
 # What starting one more block costs the mixer, in tokens it could calculate instead
-BLOCK_COST = 6400
+BLOCK_COST = 25600
 
 
 def sequence_layout(lengths: list, rows: int = 1) -> tuple:
