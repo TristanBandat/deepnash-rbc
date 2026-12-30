@@ -283,7 +283,7 @@ server really gives:
 
 ```sh
 uv run --extra clearml python scripts/bench_training.py v0.136.0@120000 --queue gpu \
-    --actors 5 7 9 --actor-games 64 --actor-device cuda
+    --actors 5x64 7x64 9x64 --actor-device cuda
 ```
 
 `deepnash-bench` compares numbers of processes in more detail, on your own computer. Give it
