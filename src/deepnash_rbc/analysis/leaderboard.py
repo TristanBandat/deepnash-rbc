@@ -26,7 +26,7 @@ import numpy as np
 
 from ..checkpoints import _version_key
 from ..fow.rules import legal_moves
-from .elo import bradley_terry
+from .checkpoint_bands import judge_runs
 
 BOARDS = ("start", "openings")
 CHECKPOINTS = 3  # per run, the last one included
@@ -50,32 +50,26 @@ def step_of(player: str) -> Optional[int]:
 # ---------------------------------------------------------------- selection
 def select(ladder: list[dict], available: Iterable[str],
            entered: Iterable[str] = (), k: int = CHECKPOINTS) -> dict[str, dict]:
-    """Per run: its last checkpoint and its ``k - 1`` best others by ladder Elo.
+    """Per run: its last checkpoint and its ``k - 1`` best others.
 
-    ``available`` are the checkpoints that exist; only runs with ladder games
-    enter. A run keeps the checkpoints it already ``entered`` with, because its
-    ladder Elo still moves when later runs play it, and swapping a checkpoint
-    would throw its games away. Returns ``{run: {"steps", "last", "ladder_elo"}}``.
+    The best ones are those with the highest estimate from the ladder, which reads the ratings
+    of neighbouring checkpoints together (``checkpoint_bands``). ``available`` are the
+    checkpoints that exist; only runs with ladder games enter. A run keeps the checkpoints it
+    ``entered`` with, because the estimates still move when later runs play them, and swapping
+    a checkpoint would throw its games away. A run trained further since is chosen again.
+    Returns ``{run: {"steps", "last", "ladder_elo"}}``.
     """
-    rated = sorted({r[side] for r in ladder if r["winner"] != "error"
-                    for side in ("white", "black")})
-    elo = bradley_terry(ladder, rated) if rated else {}
-    by_run = defaultdict(list)
-    for p in available:
-        if p in elo and step_of(p) is not None:
-            by_run[run_of(p)].append(p)
-    entered = set(entered)
-    out = {}
-    for run in sorted(by_run, key=lambda r: _version_key(r[1:])):
-        ckpts = by_run[run]
-        last = max(ckpts, key=step_of)
-        chosen = [p for p in ckpts if p in entered]
-        if last not in chosen:  # new run, or a run trained further since
-            chosen = [last]
-        rest = sorted((p for p in ckpts if p not in chosen), key=lambda p: -elo[p])
-        chosen += rest[:max(0, k - len(chosen))]
-        out[run] = {"steps": sorted(map(step_of, chosen)), "last": step_of(last),
-                    "ladder_elo": {str(step_of(p)): round(elo[p], 1) for p in chosen}}
+    entered, out = set(entered), {}
+    judged = judge_runs(ladder, available=set(available)) if ladder else {}
+    for run in sorted(judged, key=lambda r: _version_key(r[1:])):
+        elo = {c.step: c.estimate for c in judged[run]}
+        last = max(elo)
+        others = sorted((s for s in elo if s != last), key=lambda s: -elo[s])
+        if f"{run}_{last}" in entered:
+            others.sort(key=lambda s: f"{run}_{s}" not in entered)  # stable: best first
+        steps = sorted([last, *others[:k - 1]])
+        out[run] = {"steps": steps, "last": last,
+                    "ladder_elo": {str(s): round(elo[s], 1) for s in steps}}
     return out
 
 

@@ -17,7 +17,8 @@ Under the agent the script reads those parameters, then:
    variant (the ladder's shared state; none yet = an empty ladder),
 2. enters every checkpoint of the variant on the server, and downloads only
    those that have games scheduled,
-3. plays, reports the leaderboard, uploads the updated JSONL as its own
+3. plays (with per_run in two rounds: 2 games per pairing for every new checkpoint, the rest
+   only for those worth keeping, see analysis/checkpoint_bands.py), reports the leaderboard, uploads the updated JSONL as its own
    artifact (the next ladder task starts from it), sends each checkpoint's Elo
    to its training run, and prunes,
 4. for Fog of War, queues the second leaderboard (scripts/clearml_leaderboard.py)
@@ -47,8 +48,12 @@ import tournament as T  # noqa: E402
 from deepnash_rbc import clearml_queue as Q  # noqa: E402
 from deepnash_rbc import clearml_store as store  # noqa: E402
 from deepnash_rbc import tracking  # noqa: E402
+from deepnash_rbc.analysis.checkpoint_bands import judge_runs  # noqa: E402
 
 SCRIPT = "scripts/clearml_ladder.py"
+
+
+FIRST_ROUND = 2  # games per pairing with --per-run, before the weak checkpoints drop out
 
 
 def ladder_params(variant: str, models: list[str], vs_top, baselines, pair_games: int,
@@ -85,6 +90,13 @@ def enqueue_gauntlet(version: str, variant: str, tcfg: dict, queue: str,
 
 
 # ------------------------------------------------------------------ execute
+def worth_playing(rows: list[dict], available: set[str], focus: set[str]) -> set[str]:
+    """The checkpoints of ``focus`` that the ratings so far would keep. One without a rating,
+    such as a broken one whose games all fail, does not play on."""
+    return {f"{run}_{c.step}" for run, cs in judge_runs(rows, available=available).items()
+            for c in cs if c.keep} & focus
+
+
 def execute(task) -> None:
     p = (task.get_parameters_as_dict().get("ladder") or {})
     variant = p.get("variant") or "rbc"
@@ -124,18 +136,27 @@ def execute(task) -> None:
         tracking.write_task_id(ck / f"v{t['version']}", t["id"],
                                f"{tracking.base_project()}/{variant}")
 
-    tasks = T.schedule(args, players, rows, focus, out)
-    need = defaultdict(dict)
-    for white, black, _ in tasks:
-        for name in (white, black):
-            if name in field:
-                version, step, model = field[name]
-                need[version][step] = model
-    for version, models_ in need.items():
-        store.fetch_version(version, ck, sorted(models_), models=models_)
-    print(f"[ladder] downloaded {sum(map(len, need.values()))} checkpoint(s)")
+    def play(names: set[str], pair_games: int) -> list[dict]:
+        args.pair_games = pair_games
+        tasks = T.schedule(args, players, rows, names, out)
+        need = defaultdict(dict)
+        for white, black, _ in tasks:
+            for name in (white, black):
+                if name in field:
+                    version, step, model = field[name]
+                    need[version][step] = model
+        for version, models_ in need.items():
+            store.fetch_version(version, ck, sorted(models_), models=models_)
+        print(f"[ladder] {sum(map(len, need.values()))} checkpoint(s) needed")
+        return T._play(args, tasks, players, rows, out, task)
 
-    board = T._play(args, tasks, players, rows, out, task)
+    pair_games = args.pair_games
+    if per_run is not None and pair_games > FIRST_ROUND:
+        # A few games of every checkpoint show which ones are worth the rest
+        play(focus, FIRST_ROUND)
+        focus = worth_playing(rows, set(field), focus) or focus
+        print(f"[ladder] second round: {', '.join(sorted(focus))}")
+    board = play(focus, pair_games)
     T.report_ladder(task, board, players, out, variant, len(rows))
 
     if keep_top > 0 and models:
