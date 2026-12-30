@@ -1,12 +1,12 @@
 """Persistent async actor/learner training (IMPALA / DeepNash topology).
 
-Workers are spawned ONCE and run continuously: each holds a CPU copy of the
+Workers are spawned ONCE and run continuously: each holds a copy of the
 network, plays self-play games, and pushes finished trajectories into a shared
-queue. The GPU learner pulls from the queue into its replay buffer and trains
-without interruption, periodically broadcasting fresh weights back to the actors.
+queue. When that is full, they pause. The GPU learner pulls from the queue into its
+replay buffer and trains without interruption, periodically broadcasting fresh weights
+back to the actors.
 
-This decouples environment throughput (CPU-bound, parallel across many cores)
-from the learner (GPU-bound). The actors necessarily play with slightly stale
+This decouples self-play (parallel across many processes) from the learner. The actors necessarily play with slightly stale
 weights -- that off-policy lag is exactly what v-trace's importance correction is
 for, so it is principled here rather than a hack.
 

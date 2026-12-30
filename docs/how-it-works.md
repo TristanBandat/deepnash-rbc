@@ -12,7 +12,7 @@ This page gives the idea; [the algorithm in detail](algorithm.md) has every form
 
 ```mermaid
 flowchart LR
-  subgraph CPU["Actors (CPU, 16 processes)"]
+  subgraph CPU["Actors (many processes)"]
     G["Self-play games<br>current network on both sides"]
   end
   subgraph GPU["Learner (GPU)"]
@@ -25,10 +25,12 @@ flowchart LR
   N -- "weights, every 20 steps" --> G
 ```
 
-Actors play without pause and send finished games to the learner, which trains
-without waiting for them. New weights go into one block of shared memory that all
-actors read. The actors are therefore always slightly behind; step 2 below corrects
-for that.
+Actors send finished games to the learner, which trains without waiting for them. They
+pause only while the learner has enough games waiting. They calculate the network on the
+CPU or, much faster, on the learner's GPU
+([training](training.md#using-the-machine-well)). New weights go into one block of shared
+memory that all actors read. The actors are therefore always slightly behind; step 2 below
+corrects for that.
 
 Code: `async_train.py`, `selfplay.py`, `infer.py`, `weights.py`, `replay.py`.
 
