@@ -79,6 +79,10 @@ def describe(version: str) -> Model:
         usual_lr = 1e-4
     if rnad["lr"] != usual_lr:
         name += f" lr{rnad['lr']:.0e}".replace("e-0", "e-")
+    if rnad.get("lr_schedule", "constant") != "constant":
+        name += f" lr falling to {rnad.get('lr_min', 0):.0e}".replace("e-0", "e-")
+    if arch != "resnet" and rnad["eta"] != 0.5:  # a CNN's name always has it
+        name += f" η{rnad['eta']:g}"
     settings = "".join(
         f" {label}{value:g}" for label, value, usual in (
             ("batch", cfg["train"].get("batch_trajectories", 32), 32),

@@ -40,7 +40,8 @@ def name_of(tmp_path, monkeypatch):
     {"network__aligned_moves": True}, {"network__own_view": True},
     {"network__enc_blocks": 8}, {"network__square_dim": 128}, {"network__token": "flatten",
                                                                "network__mixer_dim": 256},
-    {"rnad__lr": 2e-5}, {"rnad__c_clip": 0.3}, {"rnad__neurd_clip": 5.0},
+    {"rnad__lr": 2e-5}, {"rnad__eta": 0.2}, {"rnad__lr_schedule": "wsd", "rnad__lr_min": 1e-5},
+    {"rnad__c_clip": 0.3}, {"rnad__neurd_clip": 5.0},
     {"rnad__value_coef": 0.25}, {"rnad__q_critic": True}, {"train__batch_trajectories": 128},
     {"train__fork_source": "v0.92.0@120000"},
 ])
