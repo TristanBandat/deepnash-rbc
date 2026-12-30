@@ -30,9 +30,9 @@
         "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
         "network.own_view": true,
-        "train.async_actors": 16,
+        "train.async_actors": 8,
         "train.drain_per_cycle": 40,
-        "train.actor_games": 64,
+        "train.actor_games": 128,
         "train.actor_device": "cuda"
       }
     }

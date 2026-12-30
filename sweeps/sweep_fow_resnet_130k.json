@@ -6,9 +6,9 @@
       "resume": "v0.140.0",
       "overrides": {
         "train.total_iters": 130000,
-        "train.async_actors": 8,
+        "train.async_actors": 7,
         "train.drain_per_cycle": 20,
-        "train.actor_games": 64,
+        "train.actor_games": 128,
         "train.actor_device": "cuda"
       }
     }

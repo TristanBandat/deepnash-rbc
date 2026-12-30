@@ -1,5 +1,5 @@
 {
-  "_comment": "The best recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1) with the board turned to the player's own side. At 40k steps v0.139.0 (seed 0) scored 59.4 [54.1, 64.8] and 60.5 [55.8, 65.2] of 100 against v0.134.2 and v0.136.0, the two seeds without it. A second seed for 40k steps, and at night v0.139.0 on to 120k steps. Controls: v0.134.2 and v0.136.0 at the same step. The 120k run keeps the 20 new trajectories per step of its first 40k steps (train.drain_per_cycle), now from self-play on the GPU.",
+  "_comment": "The best recipe (network.aligned_moves, rnad.q_critic, rnad.q_correction 1) with the board turned to the player's own side. At 40k steps v0.139.0 (seed 0) scored 59.4 [54.1, 64.8] and 60.5 [55.8, 65.2] of 100 against v0.134.2 and v0.136.0, the two seeds without it. A second seed for 40k steps, and at night v0.139.0 on to 120k steps. Controls: v0.134.2 and v0.136.0 at the same step. The 120k run keeps the 20 new trajectories per step of its first 40k steps (train.drain_per_cycle), now from self-play on the GPU. At 120k steps v0.139.0 scored 60 [55, 65] and 73 [69, 77] of 100 against v0.136.0 and v0.134.2 at 120k, 53 [48, 58] against v0.136.0 at 200k, and 61 [57, 66] against its own 80k. So both seeds go on to 200k steps, where v0.136.0 stopped improving.",
   "runs": [
     {
       "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-40k-s1",
@@ -40,6 +40,28 @@
         "train.async_actors": 8,
         "train.drain_per_cycle": 20,
         "train.actor_games": 64,
+        "train.actor_device": "cuda"
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-s0-200k",
+      "resume": "v0.139.0",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda"
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-ownview-critic-corrected-s1-200k",
+      "resume": "v0.141.0",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
         "train.actor_device": "cuda"
       }
     }

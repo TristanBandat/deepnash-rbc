@@ -31,9 +31,9 @@
         "network.aligned_moves": true,
         "network.own_view": true,
         "rnad.c_clip": 0.3,
-        "train.async_actors": 8,
+        "train.async_actors": 7,
         "train.drain_per_cycle": 20,
-        "train.actor_games": 64,
+        "train.actor_games": 128,
         "train.actor_device": "cuda"
       }
     },
@@ -66,9 +66,9 @@
         "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
         "network.own_view": true,
-        "train.async_actors": 8,
+        "train.async_actors": 7,
         "train.drain_per_cycle": 20,
-        "train.actor_games": 64,
+        "train.actor_games": 128,
         "train.actor_device": "cuda"
       }
     },
@@ -101,9 +101,9 @@
         "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
         "network.own_view": true,
-        "train.async_actors": 8,
+        "train.async_actors": 7,
         "train.drain_per_cycle": 20,
-        "train.actor_games": 64,
+        "train.actor_games": 128,
         "train.actor_device": "cuda"
       }
     },
@@ -136,9 +136,9 @@
         "rnad.q_correction": 1.0,
         "network.aligned_moves": true,
         "network.own_view": true,
-        "train.async_actors": 8,
+        "train.async_actors": 7,
         "train.drain_per_cycle": 20,
-        "train.actor_games": 64,
+        "train.actor_games": 128,
         "train.actor_device": "cuda"
       }
     }
