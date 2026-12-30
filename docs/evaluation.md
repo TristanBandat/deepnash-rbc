@@ -89,7 +89,7 @@ error bars and every single checkpoint are at the end, under Details.
 
 ### Names of the models
 
-The notebooks name a model after its settings, for example `xLSTM enc8 [acpo s64]`: network,
+The notebooks name a model after its settings, for example `xLSTM enc8 [s64acpo]`: network,
 and whatever differs from the usual settings. The letters in brackets are the parts of
 the recipe that have proven themselves:
 
@@ -100,7 +100,7 @@ the recipe that have proven themselves:
 | `p` | played result: how the played move turned out corrects the critic's scores | `rnad.q_correction` |
 | `o` | own view: the board is turned to the player's own side | `network.own_view` |
 
-After the letters comes what the memory works on, and how wide it is:
+Before the letters stands what the memory works on, and how wide it is:
 
 | Code | Meaning | Setting |
 |---|---|---|

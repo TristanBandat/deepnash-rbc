@@ -22,7 +22,7 @@ BASELINES = {
     "CNN, training settings": "CNN H8 η0.5",
 }
 
-# The settled parts of the recipe, one letter each in the names: "[acpo]" has all four. What
+# The settled parts of the recipe, one letter each in the names: "[s64acpo]" has all four. What
 # is still being tested is written out; once settled, it can get a letter here.
 CODES = {
     "a": "**a**ligned, reads each move's score at the right square",
@@ -30,13 +30,13 @@ CODES = {
     "p": "**p**layed result, corrects the critic's scores with how the played move turned out",
     "o": "**o**wn view, the board is turned to the player's own side",
 }
-# What the memory works on. The number is its width, "f" and "m" alone are 128 wide with 2 layers.
+# What the memory works on, in front of those letters. The number is its width, "f" and "m" alone are 128 wide with 2 layers.
 TOKENS = {
     "s64": "one memory for every **s**quare, 64 wide",
     "f": "one memory for the board, which is **f**lattened",
     "m": "one memory for the board, from the **m**ean over the squares",
 }
-CODES_TEXT = "; ".join(f"*{code}* = {text}" for code, text in (CODES | TOKENS).items())
+CODES_TEXT = "; ".join(f"*{code}* = {text}" for code, text in (TOKENS | CODES).items())
 
 # The results of the models from before the fix. They are complete: those models have left
 # the ladder and the leaderboard, which started again with the fixed ones on 29.12.2026.
@@ -45,7 +45,7 @@ ARCHIVE = "before_fix"
 
 def describe(version: str) -> Model:
     """What a run is, from its config. The name has everything that sets it apart from
-    other runs but the seed, e.g. ``xLSTM enc8 [ac s64] +openings``, so runs with the
+    other runs but the seed, e.g. ``xLSTM enc8 [s64ac] +openings``, so runs with the
     same name are seeds of one model. 4 encoder blocks, 2 mixer layers with square
     tokens, learning rate 1e-4 (CNN: 5e-5) and every option at its default are not
     mentioned. CNNs from before the fix of the move output that differ only in how they are
@@ -92,7 +92,7 @@ def describe(version: str) -> Model:
         ("a", net.get("aligned_moves")), ("c", critic),
         ("p", critic and rnad.get("q_correction")),
         ("o", net.get("own_view"))) if on)
-    inside = " ".join(filter(None, (codes, size)))
+    inside = size + codes
     if inside:
         name += f" [{inside}]"
     if cfg["train"].get("fow_opening_share"):
