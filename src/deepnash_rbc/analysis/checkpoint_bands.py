@@ -81,18 +81,13 @@ def _place(steps) -> np.ndarray:
     return np.log(np.asarray(steps, float) + 5000)
 
 
-def _smooth(x: np.ndarray, y: np.ndarray, curve: float = CURVE,
-            length: float = LENGTH) -> np.ndarray:
-    # the large constant leaves the level of the run open
-    return curve ** 2 * np.exp(-0.5 * ((x[:, None] - y[None]) / length) ** 2) + 1e6
-
-
 def judge(steps: np.ndarray, elo: np.ndarray, cov: np.ndarray, limits: Limits = Limits(),
           curve: float = CURVE, length: float = LENGTH, spread: float = SPREAD,
           always: tuple[int, ...] = ()) -> list[Checkpoint]:
     """Decide on every checkpoint of one run. ``steps`` ascending, ``always`` are steps to keep."""
     n, x = len(steps), _place(steps)
-    smooth = _smooth(x, x, curve, length)
+    # the large constant leaves the level of the run open
+    smooth = curve ** 2 * np.exp(-0.5 * ((x[:, None] - x[None]) / length) ** 2) + 1e6
     both = smooth + spread ** 2 * np.eye(n)
     gain = np.linalg.inv(both + cov)
     level = elo.mean()
@@ -157,11 +152,17 @@ def judge_runs(rows: list[dict], limits: Limits = Limits(),
     return out
 
 
+# The learning curve of a run: level - drop * (steps + 5000)^-power, so it rises ever more slowly.
+POWERS = np.arange(0.2, 3.01, 0.2)  # how soon it flattens, weighted by how well each fits
+DROP = 1000.0  # prior size of the drop at step 0, in Elo
+DRIFT, FADE = 40.0, 0.5  # a run's slow deviation from it in Elo, and its length in log(steps)
+
+
 @dataclass
 class Trajectory:
-    """The smooth curve of a run, Elo with attacker = 0."""
+    """The learning curve of a run, Elo with attacker = 0. Both parts are the same curve."""
 
-    fitted: list[tuple[int, float]]  # at its rated checkpoints and those before the fork
+    fitted: list[tuple[int, float]]  # up to its last checkpoint, for a fork from its parent's first
     ahead: list[tuple[int, float, float, float]]  # step, curve, and -+1 sd of a checkpoint there
 
 
@@ -170,14 +171,37 @@ def horizon(step: int) -> int:
     return step + min(step // 2, 50_000)
 
 
+def _learning_curve(steps, elo: np.ndarray, cov: np.ndarray, points
+                    ) -> tuple[np.ndarray, np.ndarray]:
+    """The curve through the ratings at ``points`` and 1 sd of a checkpoint's strength there."""
+    def kernel(a, b, power):
+        fall = np.outer(np.exp(-power * (a - start)), np.exp(-power * (b - start)))
+        return 1e6 + DROP ** 2 * fall + DRIFT ** 2 * np.exp(
+            -0.5 * ((a[:, None] - b[None]) / FADE) ** 2)
+
+    x, y, start, level = _place(steps), _place(points), _place(0), elo.mean()
+    means, variances, fits = [], [], []
+    for power in POWERS:
+        both = kernel(x, x, power) + SPREAD ** 2 * np.eye(len(x)) + cov
+        inverse, across = np.linalg.inv(both), kernel(y, x, power)
+        means.append(level + across @ inverse @ (elo - level))
+        variances.append(np.diag(kernel(y, y, power) - across @ inverse @ across.T).clip(0))
+        fits.append(-0.5 * ((elo - level) @ inverse @ (elo - level) + np.linalg.slogdet(both)[1]))
+    weights = np.exp(np.array(fits) - max(fits))
+    weights /= weights.sum()
+    line = weights @ np.array(means)
+    return line, np.sqrt(weights @ (np.array(variances) + (np.array(means) - line) ** 2)
+                         + SPREAD ** 2)
+
+
 def trajectories(rows: list[dict], forks: Optional[dict[str, tuple[str, int]]] = None
                  ) -> dict[str, Trajectory]:
-    """The curve of every run, and where its next checkpoints may lie if it were trained on.
+    """The learning curve of every run, and how it goes on if the run is trained further.
 
     ``forks`` maps a run that continues another one to that run and the step it left it:
     up to there both are the same network, so those checkpoints count for its curve too.
-    On the ladder of 30.12.2026, cut off at every checkpoint, about 70% of the later ratings
-    were within 1 sd of the forecast. It knows nothing but the ratings of the run itself."""
+    It knows nothing but the ratings of the run itself. Only for the charts: ``judge`` has its
+    own, more flexible curve."""
     names, elo, cov = ratings(rows)
     if "attacker" in names:  # errors of the differences, the level of all ratings is arbitrary
         a = names.index("attacker")
@@ -191,18 +215,14 @@ def trajectories(rows: list[dict], forks: Optional[dict[str, tuple[str, int]]] =
         parent, left = (forks or {}).get(run, (None, 0))
         before = [(s, i) for s, i in runs.get(parent, []) if s <= left]
         steps, at = map(np.array, zip(*sorted(before + own)))
-        x, last = _place(steps), max(s for s, _ in own)
-        gain = np.linalg.inv(_smooth(x, x) + SPREAD ** 2 * np.eye(len(x)) + cov[np.ix_(at, at)])
-        later = np.linspace(last, horizon(last), 11).round().astype(int)
-        points = np.concatenate([steps, later])
-        y = _place(points)
-        across = _smooth(y, x)
-        level = elo[at].mean()
-        line = level + across @ gain @ (elo[at] - level)
-        sd = np.sqrt((np.diag(_smooth(y, y) - across @ gain @ across.T)).clip(0) + SPREAD ** 2)
-        n = len(steps)
+        last = int(steps[-1])
+        shown = np.unique(np.append(np.arange(steps[0], last, 1000), last))
+        later = np.linspace(last, horizon(last), 26).round().astype(int)
+        line, sd = _learning_curve(steps, elo[at], cov[np.ix_(at, at)],
+                                   np.concatenate([shown, later]))
+        n = len(shown)
         out[run] = Trajectory(
-            [(int(s), float(e)) for s, e in zip(points[:n], line[:n])],
+            [(int(s), float(e)) for s, e in zip(shown, line[:n])],
             [(int(s), float(e), float(e - d), float(e + d))
-             for s, e, d in zip(points[n:], line[n:], sd[n:])])
+             for s, e, d in zip(later, line[n:], sd[n:])])
     return out

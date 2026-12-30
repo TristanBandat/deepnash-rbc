@@ -74,18 +74,27 @@ def test_single_checkpoint_stays():
     assert c.keep
 
 
-def test_trajectory_of_a_fork_uses_its_parent_and_forecasts_ahead():
+def test_trajectory_carries_the_learning_curve_on():
+    truth = {f"v0.1.0_{s}": 400 - 900 * np.exp(-s / 30000) for s in range(5000, 105000, 5000)}
+    curve = trajectories(play(truth | {"attacker": 0.0}, 30))["v0.1.0"]
+    steps, line = zip(*(curve.fitted + [p[:2] for p in curve.ahead[1:]]))
+    assert steps[0] == 5000 and steps[-1] == horizon(100000) == 150000
+    assert curve.fitted[-1] == pytest.approx(curve.ahead[0][:2])  # one curve, no jump
+    slope = np.interp(np.arange(20000, 151000, 10000), steps, line)
+    slope = np.diff(slope)
+    assert slope[0] > 3 * abs(slope[-1])  # it flattens, and goes on doing so
+    assert abs(line[-1] - 400) < 60
+    assert horizon(200000) == 250000
+
+
+def test_trajectory_of_a_fork_uses_its_parent():
     parent = {f"v0.1.0_{s}": min(s / 200, 400) for s in range(10000, 110000, 10000)}
     truth = parent | {"v0.1.1_90000": 410.0, "attacker": 0.0}  # left the parent at 80000
     rows = play(truth, 30)
     alone = trajectories(rows)["v0.1.1"]
     fork = trajectories(rows, {"v0.1.1": ("v0.1.0", 80000)})["v0.1.1"]
-    assert [s for s, _ in alone.fitted] == [90000]
-    assert [s for s, _ in fork.fitted] == list(range(10000, 100000, 10000))  # not its 90000
-    assert fork.ahead[0][0] == 90000 and fork.ahead[-1][0] == horizon(90000) == 135000
+    assert alone.fitted[0][0] == 90000 and fork.fitted[0][0] == 10000
+    assert abs(fork.fitted[-1][1] - 410) < 60
     width = lambda t: t.ahead[-1][3] - t.ahead[-1][2]  # noqa: E731
-    assert width(fork) < 0.7 * width(alone)  # one checkpoint alone says little about the slope
+    assert width(fork) < width(alone)
     assert width(fork) > fork.ahead[0][3] - fork.ahead[0][2]
-    step, curve = fork.fitted[-1]
-    assert fork.ahead[0][:2] == pytest.approx((step, curve)) and abs(curve - 410) < 60
-    assert horizon(200000) == 250000

@@ -113,8 +113,8 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, fork_of, math, pl, re, 
         names = {v: describe(v) for v in {r["version"] for r in rows}}
         for r in rows:
             r["model"], r["seed"], r["token"], r["group"], r["fixed"] = names[r["version"]]
-        # The smooth curve through each run, as in the rule that decides which checkpoints to
-        # keep. Like the ratings it needs only the games, so deleted checkpoints stay in it.
+        # The learning curve of each run. Like the ratings it needs only the games, so deleted
+        # checkpoints stay in it.
         curves = {}
         if any(r["fixed"] for r in rows):
             forks = {v: fork for v in names if (fork := fork_of(v))}
@@ -399,7 +399,7 @@ def _(EloChart, mo):
 
     def ahead(curve, model, color):
         """The dashed line to where the next checkpoints of a run may lie."""
-        return {"model": model, "color": color, "width": 1.5, "opacity": 0.8, "ahead": True,
+        return {"model": model, "color": color, "width": 2.5, "opacity": 0.8, "ahead": True,
                 "points": [p[:2] for p in curve.ahead]}
 
     return ahead, clickable, close_card, get_card, tip
@@ -782,11 +782,12 @@ def _(CODES_TEXT, mo):
     The **large chart** of a group compares its variants: the thick dashed line is
     the mean over the seeds, the thin lines are the seeds. A model with one seed has a thick
     solid line. After the fix, a **small chart** per model shows its seeds with their
-    ±1σ bands. The grey line is the smooth trajectory fitted through a run's ratings. It stays
+    ±1σ bands. The grey line is the learning curve fitted through a run's ratings: it
+    rises ever more slowly. It stays
     complete when checkpoints are deleted, because it is made from the games. A run that continues another one
-    also uses that run's checkpoints up to there. The **short dashes** are a forecast: where the next
+    also uses that run's checkpoints up to there. The **dashed part is the same curve carried on**: where the next
     checkpoints may lie if the run were trained on, for half as many steps again (at most 50k). The grey band is ±1σ.
-    On finished runs about 70% of the later checkpoints fell into it. It only continues the ratings of the run itself. The large point is the peak, the dashed lines are stockfish and attacker.
+    It only knows the ratings of the run itself. The large point is the peak, the dashed lines are stockfish and attacker.
 
     The letters in brackets are the settled parts of the recipe: {CODES_TEXT}. What is still
     being tested is written out.
