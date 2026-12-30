@@ -1,5 +1,5 @@
 {
-  "_comment": "Does the learner profit from more new games per step? Until now self-play waited most of the time to hand over its games (fixed in async_train.GameInbox), so a step got 10 to 23 new trajectories (one side of a game each), and the buffer of 4096 held the games of the last 200 steps. Here 40 processes deliver as many as they can, at most 64 per step. The rest is the best recipe, so the controls are v0.139.0 (seed 0) and v0.141.0 (seed 1) at 40k steps, with 20 per step.",
+  "_comment": "Does the learner profit from more new games per step? Until now 16 processes played, which gave a step 10 to 23 new trajectories (one side of a game each), and the buffer of 4096 held the games of the last 200 steps. Here 40 of the 64 cores play and deliver as many as they can, at most 64 per step. The rest is the best recipe, so the controls are v0.139.0 (seed 0) and v0.141.0 (seed 1) at 40k steps, with 20 per step.",
   "runs": [
     {
       "name": "fow-xlstm-mixed-sq64-acpo-more-games-40k-s0",

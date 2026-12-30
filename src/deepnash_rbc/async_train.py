@@ -174,10 +174,10 @@ class GameInbox:
     """Takes the games off the actors' queue all the time, on a thread of its own.
 
     The pipe behind the queue holds 64 KB, about one game, and the next one only gets in
-    after the last has been read. A learner that looks into the queue once per step therefore
-    finds a few games however many are waiting, and the actors spend most of their time
-    waiting for room. At most ``limit`` games wait here; then the queue fills up and the
-    actors drop games, as intended (backpressure)."""
+    after the last has been read. A learner that looks into the queue once per step finds a
+    few games however many are waiting, so with many or fast actors these would spend most of
+    their time waiting for room. At most ``limit`` games wait here; then the queue fills up
+    and the actors drop games, as intended (backpressure)."""
 
     def __init__(self, traj_q, limit: int):
         self._queue = traj_q
