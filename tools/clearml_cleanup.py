@@ -17,6 +17,8 @@ from __future__ import annotations
 import argparse
 import math
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -140,6 +142,7 @@ def main() -> None:
                     help="drop a checkpoint that is close with less than this probability")
     ap.add_argument("--top", type=int, default=Limits.top, help="kept in the best band")
     ap.add_argument("--png", type=Path, default=ROOT / "runs" / "cleanup" / "checkpoints.png")
+    ap.add_argument("--no-open", action="store_true", help="do not open the picture")
     args = ap.parse_args()
     if args.delete and args.dry_run:
         ap.error("--delete or --dry-run, not both")
@@ -182,6 +185,9 @@ def main() -> None:
     print(f"\n{title}")
     plot(runs, busy & set(runs), lost, limits, title, args.png)
     print(f"picture: {args.png}")
+    if not args.delete and not args.no_open and shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", str(args.png)], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if jobs:
         print(f"{len(jobs)} rating job(s) queued or running: {', '.join(sorted(set(jobs))[:4])}")
     if not args.delete:

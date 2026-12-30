@@ -59,7 +59,7 @@ uv run --extra clearml --group notebooks python tools/clearml_cleanup.py --delet
 ```
 
 The dry run lists every checkpoint with the reason and draws all runs into
-`runs/cleanup/checkpoints.png`. Runs in use are left alone, and local copies are never deleted.
+`runs/cleanup/checkpoints.png`, which it opens. Runs in use are left alone, and local copies are never deleted.
 
 ## Second leaderboard
 
