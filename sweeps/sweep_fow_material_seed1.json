@@ -1,0 +1,60 @@
+{
+  "_comment": "Second seed of material in the reward (rnad.material, c_clip 0.3). Seed 0 (v0.153.0@40k) scores 79 and 77 of 100 against v0.145.0 and v0.149.0 at 40k, and leaves a new piece hanging in 21% of its moves instead of 26 to 28% (threshold 0.05). Same controls. If this seed wins too, both go on to 200k steps, since the lead of c_clip 0.3 at 40k was gone at 120k.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-cclip03-material-40k-s1",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 1,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "rnad.c_clip": 0.3,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.material": [
+          0.11,
+          0.18,
+          0.2,
+          0.3,
+          0.38
+        ]
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}

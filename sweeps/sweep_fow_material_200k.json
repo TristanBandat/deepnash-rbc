@@ -1,0 +1,39 @@
+{
+  "_comment": "Does the gain from material in the reward last? At 40k steps it scored 79 and 77 of 100 (v0.153.0, seed 0) and 70 and 70 (v0.154.0, seed 1) against v0.145.0 and v0.149.0, the same recipe without it. The smaller lead of c_clip 0.3 alone at 40k was gone at 120k. Both seeds are trained on in place from 40k to 200k. Controls at equal steps: v0.145.0 (same seed 0 and c_clip 0.3), v0.139.0 and v0.141.0 (c_clip 1), and v0.150.4 at 200k, the best model so far. Judge by direct games from the held-out openings at several steps, and by the hanging pieces in self-play.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-cclip03-material-s0-200k",
+      "resume": "v0.153.0",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda"
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-cclip03-material-s1-200k",
+      "resume": "v0.154.0",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda"
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
