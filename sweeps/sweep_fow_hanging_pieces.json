@@ -1,0 +1,96 @@
+{
+  "_comment": "Do the models leave fewer pieces hanging if the critic can tell what a lost piece costs? In self-play v0.141.0@200k leaves a new piece hanging in 18 to 20% of its moves (a fifth of them are trades), about 85% of the time to an attacker it does not see. Such a move costs about 0.14 of the result (-1 to 1), but the critic sees only 0.02 (runs/hanging). Run 1: the critic also sees the true enemy pieces (rnad.critic_truth), controls v0.139.0 and v0.141.0. Run 2: rnad.material moves the result to the moves that win or lose pieces and needs c_clip 0.3, controls v0.145.0 and v0.149.0. The piece weights are fitted to the results of 2559 self-play games of v0.141.0@200k, no textbook values. 40k steps, one seed each. A winner leaves clearly fewer pieces hanging and scores at least 55 of 100 against its controls, then gets a second seed and 200k steps.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-truecritic-40k-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.critic_truth": true
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-cclip03-material-40k-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 64,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 128,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 40000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "rnad.c_clip": 0.3,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.material": [
+          0.11,
+          0.18,
+          0.2,
+          0.3,
+          0.38
+        ]
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
