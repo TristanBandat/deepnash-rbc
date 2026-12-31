@@ -32,7 +32,8 @@ from deepnash_rbc import clearml_store as store  # noqa: E402
 from deepnash_rbc import tracking  # noqa: E402
 from deepnash_rbc.analysis.checkpoint_bands import Checkpoint, Limits, judge_runs  # noqa: E402
 
-KEEP = ("v0.139.0_200000",)  # in the Chipzen bot
+KEEP = ("v0.139.0_200000",  # in the Chipzen bot
+        "v0.153.0_150000", "v0.154.0_150000")  # start of the runs with a late eta of 0.2
 ACTIVE = ["queued", "in_progress"]
 
 
