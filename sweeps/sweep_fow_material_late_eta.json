@@ -1,0 +1,18 @@
+{
+  "_comment": "Does the late eta 0.2 also help the recipe with material in the reward? v0.153.0 is trained on from 150k to 200k with rnad.eta 0.2 instead of 0.5 and no other change. The same switch gave 55.7 and 57.6 of 100 without material (v0.150.1 and v0.150.4). Control: v0.153.0@200k, the same steps without the change. Judge by direct games from the held-out openings. A winner scores at least 55 against the control and is repeated from v0.154.0 (seed 1). Short test, so no rating games.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-cclip03-material-late-eta02-s0",
+      "from": "v0.153.0@150000",
+      "bump": "patch",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.eta": 0.2
+      }
+    }
+  ]
+}
