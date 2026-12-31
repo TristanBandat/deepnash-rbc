@@ -23,6 +23,7 @@ from reconchess import LocalGame, play_local_game
 
 from .agent import RNaDPlayer
 from .config import Config
+from .fow.encoding import _mask_plane
 from .fow.opponents import make_fow_opponent
 from .fow.play import load_openings, play_fow_game, random_opening
 from .fow.player import FowPlayer
@@ -71,7 +72,24 @@ def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajector
                          [i == 0 for i in learners])
     if cfg.network.piece_head:
         _note_losses(trajectories, game, cfg.rnad.piece_moves)
+    if cfg.rnad.critic_truth or cfg.rnad.material:
+        _note_truth(trajectories, game, cfg)
     return trajectories
+
+
+def _note_truth(trajectories: List[Trajectory], game: FowGame, cfg: Config) -> None:
+    """Fill in ``Trajectory.truth`` and ``Trajectory.material`` from the true boards at the
+    player's turns. Only the learner's critic and the reward use them, never the policy."""
+    for traj in trajectories:
+        boards = [game.truth_board_before_move(i) for i in game.turns(traj.white)]
+        if cfg.rnad.critic_truth:
+            traj.truth = np.stack([[_mask_plane(b.pieces_mask(piece, not traj.white))
+                                    for piece in chess.PIECE_TYPES] for b in boards])
+        if cfg.rnad.material:
+            traj.material = np.array(
+                [[len(b.pieces(piece, traj.white)) - len(b.pieces(piece, not traj.white))
+                  for piece in chess.PIECE_TYPES[:5]] for b in boards[traj.context:]],
+                dtype=np.int8)
 
 
 def _note_losses(trajectories: List[Trajectory], game: FowGame, moves: int) -> None:

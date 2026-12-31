@@ -47,6 +47,8 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `full_action_neurd` | true | Update all actions, not only the chosen one |
 | `q_critic` | false | A second network scores every legal action for the policy update ([algorithm](algorithm.md#a-separate-critic)). About twice the learner's work and memory |
 | `q_correction` | 0 | How much the result of the chosen action corrects that score in the policy update, 0 to 1 (`q_critic`) |
+| `critic_truth` | false | Fog of War: the critic also sees where the enemy pieces really are. Only the learner uses it, the policy never sees them (`q_critic`) |
+| `material` | () | Fog of War: weights of pawn, knight, bishop, rook and queen. Moves the result to the moves that win or lose pieces, without changing the best strategy ([algorithm](algorithm.md#a-separate-critic)) (`q_critic`) |
 | `piece_coef` | 0.5 | Weight of that prediction in the loss (`piece_head`) |
 | `piece_moves` | 4 | How many of the player's own moves it looks ahead (`piece_head`) |
 | `rho_clip`, `c_clip` | 1, 1 | Limits for v-trace |

@@ -301,7 +301,12 @@ def synthetic_game(cfg, steps: int):
         return Step(obs=frame, head=SENSE if sense else MOVE, legal=legal,
                     action=int(legal[0]), behavior_logprob=-3.7, turn=i // per_turn)
 
-    return Trajectory([step(i) for i in range(steps)], [frame] * (steps // per_turn), 1.0)
+    game = Trajectory([step(i) for i in range(steps)], [frame] * (steps // per_turn), 1.0)
+    if cfg.rnad.critic_truth:
+        game.truth = rng.integers(0, 2, (steps, 6, 8, 8), dtype=np.uint8)
+    if cfg.rnad.material:
+        game.material = rng.integers(-2, 3, (steps, 5), dtype=np.int8)
+    return game
 
 
 def memory_check(args: list[str]) -> None:

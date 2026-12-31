@@ -170,7 +170,19 @@ The critic shares no layers with the policy and has its own Adam. The actors nev
 The policy network's own value output is not trained then. It is off by default, and
 continuing a run that had no critic starts one from the policy network.
 
-Code: `_judged_backward` in `rnad/trainer.py`.
+Two additions for Fog of War, both off by default, tell the critic more about lost pieces:
+
+- `critic_truth = true` also shows it where the enemy pieces really are. A piece that was left
+  hanging is then a mistake it can see, and not bad luck, even if the attacker was hidden.
+  Only the learner uses the critic, so the policy still sees nothing but its own view.
+- `material` gives weights to the pieces and moves the result to the moves that win or lose
+  them. With `Φ = tanh( Σ weight · (own − enemy pieces) )`, each decision's reward gets
+  `γ · Φ_{t+1} − Φ_t`, where `Φ` is 0 after the game. Over a game this adds up to `−Φ` of its
+  first decision, whatever is played, so the best strategy stays the same. With `c_clip = 1` the
+  critic's targets follow the final result and the terms cancel, so it needs a smaller `c_clip`.
+
+Code: `_judged_backward`, `_critic_frames` and `_rewards` in `rnad/trainer.py`, and
+`_note_truth` in `selfplay.py`.
 
 ## Loss and optimizer
 

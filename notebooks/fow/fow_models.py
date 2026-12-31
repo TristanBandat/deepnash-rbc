@@ -105,6 +105,10 @@ def describe(version: str) -> Model:
         name += " +pieces"
     if rnad.get("neurd_center"):
         name += " +centred"
+    if rnad.get("critic_truth"):
+        name += " +true board"
+    if rnad.get("material"):
+        name += " +material"
     if cfg["train"].get("fow_opponent"):
         name += f" vs {cfg['train']['fow_opponent']}"
     if cfg["train"].get("fork_source"):

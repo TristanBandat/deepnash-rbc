@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import copy
+import random
 
+import chess
 import numpy as np
 import pytest
 import torch
 
 from deepnash_rbc.config import Config, EncodingConfig, NetworkConfig, TrainConfig, apply_variant
+from deepnash_rbc.fow.rules import FowGame
 from deepnash_rbc.network import make_net
 from deepnash_rbc.replay import MOVE, Step, Trajectory
 from deepnash_rbc.rnad.trainer import RNaDLearner
-from deepnash_rbc.selfplay import collect
+from deepnash_rbc.selfplay import _mark, _note_truth, collect
 
 CPU = torch.device("cpu")
 
@@ -140,3 +143,88 @@ def test_unsupported_settings_are_refused():
     cfg = tiny(neurd_center=True)
     with pytest.raises(ValueError):
         RNaDLearner(cfg, make_net(cfg.encoding, cfg.network), CPU)
+
+
+WEIGHTS = (0.1, 0.2, 0.2, 0.3, 0.4)
+
+
+def test_true_boards_of_both_sides():
+    """White takes a pawn, Black sees neither the bishop nor what it attacks."""
+    game = FowGame()
+    for move in ("e2e4", "d7d5", "e4d5", "g7g6", "f1b5"):
+        game.push(chess.Move.from_uci(move))
+    cfg = tiny("lstm", critic_truth=True, material=WEIGHTS)
+    trajs = _mark([Trajectory(steps=[Step(None, MOVE, None, 0, 0.0, t) for t in range(n)])
+                   for n in (3, 2)], "")
+    _note_truth(trajs, game, cfg)
+    white, black = trajs
+    assert white.truth.shape == (3, 6, 8, 8) and black.truth.shape == (2, 6, 8, 8)
+    assert white.material[:, 0].tolist() == [0, 0, 1] and black.material[:, 0].tolist() == [0, -1]
+    assert not white.material[:, 1:].any() and not black.material[:, 1:].any()
+    pawns = black.truth[1, 0]  # the enemy pawns before Black's second move
+    assert pawns.sum() == 8 and pawns[4, 3] == 1 and pawns[1, 4] == 0  # d5, no longer e2
+    assert white.truth[2].sum() == 15  # one pawn is gone
+
+
+@pytest.mark.parametrize("arch", ["lstm", "xlstm"])
+@pytest.mark.parametrize("budget", [0, 30])
+def test_critic_with_the_true_board_learns(arch, budget):
+    cfg = tiny(arch, critic_truth=True, material=WEIGHTS, q_correction=1.0, c_clip=0.3)
+    cfg.network.token = "square"
+    cfg.network.xlstm_step = "recurrent"
+    cfg.train.fow_opening_share, cfg.train.max_batch_frames = 0.5, budget
+    random.seed(0)
+    trajs = games(cfg, 4)
+    assert any(t.context for t in trajs)
+    torch.manual_seed(1)
+    learner = RNaDLearner(cfg, make_net(cfg.encoding, cfg.network), CPU)
+    f = cfg.encoding.frame_channels
+    first = learner.critic.stem[0].weight.clone()
+    assert learner.net.stem[0].weight.shape[1] == f and first.shape[1] == f + 6
+    assert not first[:, :6].any()
+    for _ in range(3):
+        assert np.isfinite(list(learner.update(trajs).values())).all()
+    assert learner.critic.stem[0].weight[:, :6].any()
+
+
+def test_the_wider_critic_starts_as_the_plain_one():
+    cfg = tiny("lstm", critic_truth=True)
+    cfg.train.fow_opening_share = 0.5
+    random.seed(0)
+    trajs = games(cfg, 3)
+    torch.manual_seed(1)
+    net = make_net(cfg.encoding, cfg.network)
+    state = torch.get_rng_state()
+    wide = RNaDLearner(cfg, copy.deepcopy(net), CPU)
+    assert torch.equal(state, torch.get_rng_state())
+    plain = RNaDLearner(tiny("lstm"), copy.deepcopy(net), CPU)
+    a, b = wide.update(trajs), plain.update(trajs)
+    assert a["value_loss"] == pytest.approx(b["value_loss"], rel=1e-5)
+    col = wide.collate(trajs)
+    frames = wide._to_device_seq(col)[0]
+    seen, truth = frames[:, 6:12], wide._critic_frames(col, frames)[:, :6]
+    assert (truth >= seen).all() and truth.sum() > seen.sum()  # row by row the same board
+
+
+def test_material_only_moves_the_reward():
+    cfg = tiny("lstm", material=WEIGHTS)
+    trajs = games(cfg, 3)
+    for t in trajs:  # random games of 15 moves take little
+        t.material = np.random.default_rng(0).integers(-3, 4, (len(t), 5)).astype(np.int8)
+    learner = RNaDLearner(cfg, make_net(cfg.encoding, cfg.network), CPU)
+    rewards = learner._rewards(learner.collate(trajs)).split([len(t) for t in trajs])
+    for t, r in zip(trajs, rewards):
+        phi = np.tanh(t.material @ np.array(WEIGHTS))
+        assert float(r.sum()) == pytest.approx(t.z - phi[0], abs=1e-5)
+        assert np.allclose(r[:-1], phi[1:] - phi[:-1], atol=1e-6)
+        assert float(r[-1]) == pytest.approx(t.z - phi[-1], abs=1e-5)
+
+
+def test_the_additions_need_a_critic_and_fog_of_war():
+    for bad in (dict(q_critic=False, critic_truth=True), dict(material=(1.0, 3.0))):
+        with pytest.raises(ValueError):
+            tiny("lstm", **bad)
+    with pytest.raises(ValueError):
+        tiny("resnet", critic_truth=True)
+    with pytest.raises(ValueError):
+        tiny("lstm", variant="rbc", material=WEIGHTS)

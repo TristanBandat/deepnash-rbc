@@ -43,7 +43,8 @@ def name_of(tmp_path, monkeypatch):
     {"rnad__lr": 2e-5}, {"rnad__eta": 0.2}, {"rnad__lr_schedule": "wsd", "rnad__lr_min": 1e-5},
     {"rnad__c_clip": 0.3}, {"rnad__neurd_clip": 5.0},
     {"rnad__value_coef": 0.25}, {"rnad__q_critic": True}, {"train__batch_trajectories": 128},
-    {"train__fork_source": "v0.92.0@120000"},
+    {"train__fork_source": "v0.92.0@120000"}, {"rnad__critic_truth": True},
+    {"rnad__material": [0.1, 0.3, 0.3, 0.5, 0.9]},
 ])
 def test_a_run_with_another_setting_has_another_name(name_of, change):
     assert name_of(**change).name != name_of().name

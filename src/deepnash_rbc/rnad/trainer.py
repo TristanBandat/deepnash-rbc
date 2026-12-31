@@ -34,7 +34,7 @@ from __future__ import annotations
 import copy
 import math
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -43,7 +43,7 @@ import torch
 from ..config import Config
 from ..replay import Trajectory
 from ..encoding.moves import MOVE_ACTIONS
-from ..network import sequence_layout
+from ..network import make_net, sequence_layout
 from .neurd import all_actions_neurd_loss, neurd_loss, thresholded_loss
 from .transform import transform_rewards
 from .vtrace import vtrace
@@ -147,11 +147,24 @@ class RNaDLearner:
     def start_critic(self) -> None:
         """The judge of rnad.q_critic: a copy of the policy net whose action scores, read
         as Q minus the value, start at zero."""
-        self.critic = copy.deepcopy(self.net)
+        self.critic = (self._wider_copy() if self.cfg.rnad.critic_truth
+                       else copy.deepcopy(self.net))
         for head in (self.critic.sense_conv, self.critic.move_conv, self.critic.pass_fc):
             torch.nn.init.zeros_(head.weight)
             torch.nn.init.zeros_(head.bias)
         self.critic_opt = torch.optim.Adam(self.critic.parameters(), lr=self.cfg.rnad.lr)
+
+    def _wider_copy(self) -> torch.nn.Module:
+        """The policy net with 6 more input planes in front, for rnad.critic_truth. Their
+        weights start at zero, so that it starts as the plain copy."""
+        enc = self.cfg.encoding
+        with torch.random.fork_rng(devices=[]):  # the weights drawn here are not used
+            wide = make_net(replace(enc, frame_channels=enc.frame_channels + 6), self.cfg.network)
+        state = dict(self.net.state_dict())
+        first = state["stem.0.weight"]
+        state["stem.0.weight"] = torch.cat([first.new_zeros(len(first), 6, 3, 3), first], dim=1)
+        wide.load_state_dict(state)
+        return wide.to(self.device)
 
     # -- outer loop: regularization-policy swap ------------------------------
     def maybe_swap_reg(self) -> None:
@@ -249,7 +262,7 @@ class RNaDLearner:
             with amp_ctx:
                 value, sense_logits, move_logits, *lost = self._fwd(
                     frames, layout=layout, **extra)
-                judged = (self.critic(frames, layout=layout)
+                judged = (self.critic(self._critic_frames(col, frames), layout=layout)
                           if self.critic is not None else None)
                 with torch.no_grad():
                     _, sense_reg, move_reg = self._reg_fwd(frames, layout=layout)
@@ -443,6 +456,30 @@ class RNaDLearner:
                 self._put(col.heads), self._put(col.actions), self._put(col.behavior_logp),
                 col.legals)
 
+    def _critic_frames(self, col: CollatedBatch, frames: torch.Tensor) -> torch.Tensor:
+        """With rnad.critic_truth the true enemy pieces in front of the frames, in the order
+        of ``_to_device_seq``: all steps, then the openings."""
+        if not self.cfg.rnad.critic_truth:
+            return frames
+        games = col.trajectories
+        truth = np.concatenate([t.truth[t.context:] for t in games]
+                               + [t.truth[:t.context] for t in games])
+        return torch.cat([self._put(truth).float(), frames], dim=1)
+
+    def _rewards(self, col: CollatedBatch) -> torch.Tensor:
+        """Per step: the result at the end of each game, and with rnad.material the change of
+        Phi from this decision to the next. The critic's value is then the result minus Phi."""
+        last = np.cumsum(col.lengths) - 1
+        rewards = np.zeros(sum(col.lengths), dtype=np.float32)
+        rewards[last] = [t.z for t in col.trajectories]
+        if self.cfg.rnad.material:
+            phi = np.tanh(np.concatenate([t.material for t in col.trajectories])
+                          @ np.array(self.cfg.rnad.material, dtype=np.float32))
+            after = np.append(phi[1:], 0.0)
+            after[last] = 0.0
+            rewards += self.cfg.rnad.gamma * after - phi
+        return self._put(rewards.astype(np.float32))
+
     def _put(self, x) -> torch.Tensor:
         """To the learner's device. From pinned memory a GPU copies it when its turn comes,
         while from other memory the CPU waits until the GPU has finished everything before."""
@@ -497,7 +534,7 @@ class RNaDLearner:
 
         so the penalty of the step itself is exact, not sampled. The value for v-trace is
         V = v - eta * KL. Q of the played action learns r_t + gamma * v_{t+1}, the v-trace
-        target of the next step (the result z after the last one)."""
+        target of the next step (the result z after the last one). r_t: see ``_rewards``."""
         r = self.cfg.rnad
         n = len(logp)
         v = judged[0].float()
@@ -516,12 +553,14 @@ class RNaDLearner:
             state_value[sel] = (v[sel].detach() - r.eta * kl[:, 0])
             adv = (rel.detach() - r.eta * (ratio - kl)).masked_fill(~mask, 0.0)
             parts.append((sel, logits, mask, pi, rows, acts, adv))
+        rewards = self._rewards(col)
         _, vs = self._vtrace_fast(col.trajectories, col.lengths, state_value, logp, logp_reg,
-                                  behavior_logp)
+                                  behavior_logp, rewards)
         last = self._put(np.cumsum(col.lengths) - 1)
-        target = torch.zeros(n, device=self.device)
-        target[:-1] = r.gamma * vs[1:]
-        target[last] = self._put(np.array([t.z for t in col.trajectories], dtype=np.float32))
+        after = torch.zeros(n, device=self.device)
+        after[:-1] = r.gamma * vs[1:]
+        after[last] = 0.0
+        target = rewards + after
         critic_loss = ((target - q_taken) ** 2).mean()
 
         policy_loss = torch.zeros((), device=self.device)
@@ -628,11 +667,13 @@ class RNaDLearner:
         entropy = torch.cat(ent_terms).mean() if ent_terms else torch.zeros((), device=self.device)
         return logp, taken_logit, entropy, head_data
 
-    def _vtrace_fast(self, trajectories, lengths, value, logp, logp_reg, behavior_logp):
+    def _vtrace_fast(self, trajectories, lengths, value, logp, logp_reg, behavior_logp,
+                     rewards=None):
         """Batched v-trace: the per-trajectory sequences padded into [Tmax, B], and the
         sum over later steps (see vtrace.py) as one matrix product instead of a loop.
         delta_s counts at step t with the product of gamma * c_i over the steps from t to
-        s, which is a difference of running sums of logarithms. Padding has delta 0."""
+        s, which is a difference of running sums of logarithms. Padding has delta 0.
+        ``rewards`` per step, without them the result of each game after its last one."""
         device = self.device
         B = len(trajectories)
         Tmax = max(lengths)
@@ -673,6 +714,8 @@ class RNaDLearner:
         rewards_p = torch.zeros((Tmax, B), device=device)
         z = self._put(np.array([t.z for t in trajectories], dtype=np.float32))
         rewards_p[last_idx, arangeB] = z.to(rewards_p.dtype)
+        if rewards is not None:
+            rewards_p = pad(rewards)
 
         r_t = rewards_p - eta * (logp_p - logpreg_p)               # transform_rewards
         ratios = torch.exp(logp_p - behav_p)

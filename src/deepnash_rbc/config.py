@@ -122,6 +122,16 @@ class RNaDConfig:
     # Weight of what the played action's result adds to its Q in the policy update
     # (0: the judge's estimate only, 1: corrects the judge's errors, with more noise).
     q_correction: float = 0.0
+    # Fog of War only: the critic also gets the true position of the enemy pieces, so it can
+    # tell a mistake from bad luck with a hidden piece. The policy never sees them, and only
+    # the learner runs the critic. Needs q_critic and a sequence model.
+    critic_truth: bool = False
+    # Fog of War only: moves the result to the moves that win or lose pieces. With Phi =
+    # tanh(sum of weight * (own - enemy pieces)) on the true board, each step's reward gets
+    # Phi(next decision) - Phi(this one), and Phi is 0 after the game. That adds up to a
+    # constant, so the best strategy stays the same. Weights of pawn, knight, bishop, rook
+    # and queen, () = off. Needs q_critic, and a c_clip below 1 to have much effect.
+    material: tuple[float, ...] = ()
     # --- piece loss prediction (only with network.piece_head) ---
     piece_coef: float = 0.5  # weight of its squared error, summed over the piece types
     piece_moves: int = 4  # how many of the player's own moves it looks ahead
@@ -336,6 +346,14 @@ def apply_variant(cfg: Config) -> Config:
             raise ValueError("network.piece_head is only built for encoding.variant 'fow'")
         if cfg.rnad.piece_moves < 1:
             raise ValueError("rnad.piece_moves must be at least 1")
+    if cfg.rnad.critic_truth or cfg.rnad.material:
+        if variant != "fow" or not cfg.rnad.q_critic:
+            raise ValueError("rnad.critic_truth and rnad.material need encoding.variant 'fow' "
+                             "and rnad.q_critic")
+        if cfg.rnad.critic_truth and cfg.network.arch == "resnet":
+            raise ValueError("rnad.critic_truth needs a sequence model, not resnet")
+        if cfg.rnad.material and len(cfg.rnad.material) != 5:
+            raise ValueError("rnad.material needs 5 weights: pawn, knight, bishop, rook, queen")
     if cfg.train.fow_opponent and variant != "fow":
         raise ValueError("train.fow_opponent is only built for encoding.variant 'fow'")
     if variant == "fow":
