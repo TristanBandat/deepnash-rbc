@@ -14,7 +14,7 @@ inference for the small ResNet is cheap relative to the reconchess game logic.
 from __future__ import annotations
 
 import random
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 import chess
 import numpy as np
@@ -39,15 +39,28 @@ def play_one_game(net: DeepNashNet, device: torch.device, cfg: Config) -> List[T
     history = cfg.encoding.history
     white = RNaDPlayer(net, device, history=history, sample=cfg.train.selfplay_sample)
     black = RNaDPlayer(net, device, history=history, sample=cfg.train.selfplay_sample)
-    game = LocalGame(seconds_per_player=cfg.train.seconds_per_player)
+    game = LocalGame(seconds_per_player=cfg.train.seconds_per_player,
+                     full_turn_limit=_rbc_turn_limit(cfg))
     try:
         play_local_game(white, black, game=game)
     except Exception as e:  # a bot error forfeits; skip the game's data
         print(f"[selfplay] game aborted: {type(e).__name__}: {e}")
         return []
     reason = game.get_win_reason()
-    return _mark([white.trajectory, black.trajectory],
-                 reason.name.lower() if reason is not None else "draw")
+    trajectories = _mark([white.trajectory, black.trajectory],
+                         reason.name.lower() if reason is not None else "draw")
+    if cfg.rnad.critic_truth or cfg.rnad.material:
+        history = game.get_game_history()
+        _note_truth(trajectories, [[history.truth_board_before_move(t) for t in history.turns(color)]
+                                   for color in (chess.WHITE, chess.BLACK)], cfg)
+    return trajectories
+
+
+def _rbc_turn_limit(cfg: Config) -> Optional[int]:
+    """Turns per player before a game is a draw, None for no limit. A turn is two decisions, a
+    sense and a move, and these mixers learn from at most ``network.max_seq`` of them. About
+    1 in 50,000 games of trained models is longer."""
+    return cfg.network.max_seq // 2 if cfg.network.arch in ("transformer", "xlstm") else None
 
 
 def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajectory]:
@@ -73,23 +86,25 @@ def _play_one_fow_game(net, device: torch.device, cfg: Config) -> List[Trajector
     if cfg.network.piece_head:
         _note_losses(trajectories, game, cfg.rnad.piece_moves)
     if cfg.rnad.critic_truth or cfg.rnad.material:
-        _note_truth(trajectories, game, cfg)
+        _note_truth(trajectories, [[game.truth_board_before_move(i) for i in game.turns(t.white)]
+                                   for t in trajectories], cfg)
     return trajectories
 
 
-def _note_truth(trajectories: List[Trajectory], game: FowGame, cfg: Config) -> None:
-    """Fill in ``Trajectory.truth`` and ``Trajectory.material`` from the true boards at the
-    player's turns. Only the learner's critic and the reward use them, never the policy."""
-    for traj in trajectories:
-        boards = [game.truth_board_before_move(i) for i in game.turns(traj.white)]
+def _note_truth(trajectories: List[Trajectory], boards: Sequence[List[chess.Board]],
+                cfg: Config) -> None:
+    """Fill in ``Trajectory.truth`` and ``Trajectory.material`` from ``boards``, per trajectory
+    the true board at each turn of its player. In RBC a turn is two steps with the same board,
+    the sense and the move. Only the learner's critic and the reward use them, never the policy."""
+    for traj, turns in zip(trajectories, boards):
+        opening, steps = list(range(traj.context)), [s.turn for s in traj]
         if cfg.rnad.critic_truth:
             traj.truth = np.stack([[_mask_plane(b.pieces_mask(piece, not traj.white))
-                                    for piece in chess.PIECE_TYPES] for b in boards])
+                                    for piece in chess.PIECE_TYPES] for b in turns])[opening + steps]
         if cfg.rnad.material:
             traj.material = np.array(
                 [[len(b.pieces(piece, traj.white)) - len(b.pieces(piece, not traj.white))
-                  for piece in chess.PIECE_TYPES[:5]] for b in boards[traj.context:]],
-                dtype=np.int8)
+                  for piece in chess.PIECE_TYPES[:5]] for b in turns], dtype=np.int8)[steps]
 
 
 def _note_losses(trajectories: List[Trajectory], game: FowGame, moves: int) -> None:

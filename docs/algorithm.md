@@ -28,7 +28,7 @@ The only reward is the result: `r_t = 0`, except `r_{T−1} = z`. Nothing is dis
 | Code | `encoding/observation.py` | `fow/encoding.py` |
 
 The board is not turned around for Black; a plane tells the network its color. With
-`own_view = true` (Fog of War) the network turns the frames itself for Black, and its move
+`own_view = true` the network turns the frames itself for Black, and its move
 outputs back again.
 
 The ResNet's input is the last `history` frames stacked, `[history · planes, 8, 8]`,
@@ -170,11 +170,12 @@ The critic shares no layers with the policy and has its own Adam. The actors nev
 The policy network's own value output is not trained then. It is off by default, and
 continuing a run that had no critic starts one from the policy network.
 
-Two additions for Fog of War, both off by default, tell the critic more about lost pieces:
+Two additions, both off by default, tell the critic more about lost pieces:
 
 - `critic_truth = true` also shows it where the enemy pieces really are. A piece that was left
   hanging is then a mistake it can see, and not bad luck, even if the attacker was hidden.
-  Only the learner uses the critic, so the policy still sees nothing but its own view.
+  Only the learner uses the critic, so the policy still sees nothing but its own view. In RBC
+  the sense and the move of a turn get the same true board.
 - `material` gives weights to the pieces and moves the result to the moves that win or lose
   them. With `Φ = tanh( Σ weight · (own − enemy pieces) )`, each decision's reward gets
   `γ · Φ_{t+1} − Φ_t`, where `Φ` is 0 after the game. Over a game this adds up to `−Φ` of its

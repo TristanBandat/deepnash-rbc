@@ -54,8 +54,8 @@ class Trajectory:
     # per step, the pieces lost soon after it: [len, 12] int8, own then enemy pieces,
     # each pawn to king. Only set when training network.piece_head (see selfplay).
     lost: Optional[np.ndarray] = None
-    # where the enemy pieces really were at every turn, [context + len, 6, 8, 8] uint8, pawn
-    # to king. Only set when training with rnad.critic_truth.
+    # where the enemy pieces really were at every step, [context + len, 6, 8, 8] uint8, pawn
+    # to king, after those at the turns of the opening. Only set when training with rnad.critic_truth.
     truth: Optional[np.ndarray] = None
     # own minus enemy pieces on the true board per step, [len, 5] int8, pawn to queen. Only
     # set when training with rnad.material.

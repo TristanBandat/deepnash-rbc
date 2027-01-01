@@ -156,7 +156,8 @@ def test_true_boards_of_both_sides():
     cfg = tiny("lstm", critic_truth=True, material=WEIGHTS)
     trajs = _mark([Trajectory(steps=[Step(None, MOVE, None, 0, 0.0, t) for t in range(n)])
                    for n in (3, 2)], "")
-    _note_truth(trajs, game, cfg)
+    _note_truth(trajs, [[game.truth_board_before_move(i) for i in game.turns(t.white)]
+                        for t in trajs], cfg)
     white, black = trajs
     assert white.truth.shape == (3, 6, 8, 8) and black.truth.shape == (2, 6, 8, 8)
     assert white.material[:, 0].tolist() == [0, 0, 1] and black.material[:, 0].tolist() == [0, -1]
@@ -220,14 +221,12 @@ def test_material_only_moves_the_reward():
         assert float(r[-1]) == pytest.approx(t.z - phi[-1], abs=1e-5)
 
 
-def test_the_additions_need_a_critic_and_fog_of_war():
+def test_the_additions_need_a_critic():
     for bad in (dict(q_critic=False, critic_truth=True), dict(material=(1.0, 3.0))):
         with pytest.raises(ValueError):
             tiny("lstm", **bad)
     with pytest.raises(ValueError):
         tiny("resnet", critic_truth=True)
-    with pytest.raises(ValueError):
-        tiny("lstm", variant="rbc", material=WEIGHTS)
 
 
 @pytest.mark.parametrize("before", [False, True])

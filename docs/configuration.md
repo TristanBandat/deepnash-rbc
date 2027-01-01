@@ -22,13 +22,13 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `enc_blocks` | 4 | Depth of the sequence models' encoder |
 | `mixer_dim`, `mixer_layers` | 128, 2 | Size of their memory |
 | `nhead` | 4 | Attention heads (`transformer`, `xlstm`) |
-| `max_seq` | 512 | Longest game in decisions (`transformer`, `xlstm`) |
+| `max_seq` | 512 | Longest game in decisions (`transformer`, `xlstm`). RBC self-play ends in a draw there, after 256 turns per player |
 | `token` | `mean` | What their memory sees: `mean`, `flatten` or `square`. See [training](training.md#what-the-memory-sees) |
 | `square_dim` | 64 | Width of each square's memory (`token` `square`) |
 | `square_global` | true | Also give each square the averaged map (`token` `square`) |
 | `square_readout_blocks` | 1 | Residual blocks over the squares' memories before they reach the board (`token` `square`) |
 | `aligned_moves` | false | Read a move's score at the square it starts from. **Switch it on for new runs.** Without it nearly every score is read from an unrelated square, which is how every model up to v0.132 was trained. It stays off by default so that those checkpoints keep working |
-| `own_view` | false | Fog of War: turn the board to the player's own side inside the network, so that both colours share what they learn. Needs `aligned_moves` |
+| `own_view` | false | Turn the board to the player's own side inside the network, so that both colours share what they learn. Needs `aligned_moves` |
 | `value_hidden` | 128 | Width of the hidden layer in the value output |
 | `piece_head` | false | Fog of War: also predict which pieces both sides lose soon. Only used in training. The targets are piece counts from the self-play games, without piece values. Logged as `piece_loss` (error) and `piece_explained` (0: no better than always guessing the average, 1: perfect) |
 | `xlstm_slstm_at` | `[1]` | Which xLSTM blocks are sLSTM; the rest are mLSTM |
@@ -47,8 +47,8 @@ in more detail. Set one with `--set section.field=value`, or in a
 | `full_action_neurd` | true | Update all actions, not only the chosen one |
 | `q_critic` | false | A second network scores every legal action for the policy update ([algorithm](algorithm.md#a-separate-critic)). About twice the learner's work and memory |
 | `q_correction` | 0 | How much the result of the chosen action corrects that score in the policy update, 0 to 1 (`q_critic`) |
-| `critic_truth` | false | Fog of War: the critic also sees where the enemy pieces really are. Only the learner uses it, the policy never sees them (`q_critic`) |
-| `material` | () | Fog of War: weights of pawn, knight, bishop, rook and queen. Moves the result to the moves that win or lose pieces, without changing the best strategy ([algorithm](algorithm.md#a-separate-critic)) (`q_critic`) |
+| `critic_truth` | false | The critic also sees where the enemy pieces really are. Only the learner uses it, the policy never sees them (`q_critic`) |
+| `material` | () | Weights of pawn, knight, bishop, rook and queen. Moves the result to the moves that win or lose pieces, without changing the best strategy ([algorithm](algorithm.md#a-separate-critic)) (`q_critic`) |
 | `piece_coef` | 0.5 | Weight of that prediction in the loss (`piece_head`) |
 | `piece_moves` | 4 | How many of the player's own moves it looks ahead (`piece_head`) |
 | `rho_clip`, `c_clip` | 1, 1 | Limits for v-trace |

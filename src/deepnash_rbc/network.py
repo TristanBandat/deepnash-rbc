@@ -82,7 +82,7 @@ class OwnView(nn.Module):
 
     @staticmethod
     def black(frames: torch.Tensor) -> torch.Tensor:
-        # the last channel of a Fog of War frame is the color plane, 1 for White
+        # the last channel of a frame is the color plane, 1 for White, in both games
         return (frames[:, -1, 0, 0] < 0.5).view(-1, 1, 1, 1)
 
     @staticmethod
