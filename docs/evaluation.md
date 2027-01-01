@@ -92,7 +92,7 @@ error bars and every single checkpoint are at the end, under Details.
 
 ### Names of the models
 
-The notebooks name a model after its settings, for example `xLSTM enc8 [s64acpo]`: network,
+The notebooks name a model after its settings, for example `xLSTM enc8 [s64acpom]`: network,
 and whatever differs from the usual settings. The letters in brackets are the parts of
 the recipe that have proven themselves:
 
@@ -102,6 +102,9 @@ the recipe that have proven themselves:
 | `c` | critic: a second network scores every legal move during training | `rnad.q_critic` |
 | `p` | played result: how the played move turned out corrects the critic's scores | `rnad.q_correction` |
 | `o` | own view: the board is turned to the player's own side | `network.own_view` |
+| `m` | material: the reward comes with the moves that win or lose pieces | `rnad.material`, with `rnad.c_clip` 0.3 |
+
+`xLSTM [s64acpom]` is the final recipe. Both notebooks start with it and the steps that led to it.
 
 Before the letters stands what the memory works on, and how wide it is:
 
@@ -109,11 +112,12 @@ Before the letters stands what the memory works on, and how wide it is:
 |---|---|---|
 | `s64` | one memory for every square, 64 wide | `network.token` square, `network.square_dim` 64 |
 | `f128` | one memory for the board, which is flattened, 128 wide | `network.token` flatten, `network.mixer_dim` 128 |
-| `m` | one memory for the board, from the mean over the squares | `network.token` mean |
+| `avg` | one memory for the board, from the average over the squares | `network.token` mean |
 
-`m` alone is 128 wide. Two layers are not mentioned, `f256x4` has 4.
+`avg` alone is 128 wide. Two layers are not mentioned, `f256x4` has 4.
 
-What is still being tested is written out, such as `c_clip0.3` or `+openings`. Once it has proven itself,
+What is still being tested is written out, such as `c_clip0.3` or `+openings`. `ch176` means 176 channels
+instead of 128, and `η0.2 from 150k` that the run continues one of the same seed from there with another setting. Once it has proven itself,
 give it a letter in `CODES` in `notebooks/fow/fow_models.py` and a row here. Models from before the
 corrected move output have no letters in the brackets.
 

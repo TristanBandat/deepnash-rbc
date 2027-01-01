@@ -2,11 +2,11 @@
 # requires-python = ">=3.11"
 # dependencies = ["marimo>=0.9", "polars>=1.0", "altair>=5.4"]
 # ///
-"""The second Fog of War leaderboard, one question per chart.
+"""The final Fog of War model on the second leaderboard, one question per chart.
 
-Shows the files made by ``tools/leaderboard.py``: which model wins most, whether it
-beats the simple bots, whether that holds away from the normal start, and what the
-models do with free pieces and kings. Scores are points out of 100 games; the Elo with
+Shows the files made by ``tools/leaderboard.py``: how strong the final recipe is, what each
+of its parts added, whether that holds away from the normal start, and what the models do
+with free pieces and kings. The charts show the steps to the final recipe, or all models. Scores are points out of 100 games; the Elo with
 its error bars is at the end. ``tools/clearml_pull.py`` fetches the newest files.
 
 Run:  uv run --group notebooks marimo edit notebooks/fow/fow_leaderboard.py
@@ -19,39 +19,12 @@ app = marimo.App(width="medium")
 
 
 @app.cell
-def _():
-    import json
-    from pathlib import Path
+def _(FINAL, mo):
+    mo.md(rf"""
+    # Fog of War: the final model
 
-    import altair as alt
-    import marimo as mo
-    import polars as pl
-    from fow_models import ARCHIVE, CODES_TEXT, describe
-
-    ROOT = Path(__file__).resolve().parents[2]
-    BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
-    GREY, INK = "#d3d2cc", "#52514e"
-    BOTS = ["random", "attacker", "stockfish", "misty"]
-    # what a model is, in words; the order is the order of the colours
-    CNN, MEAN, SQUARES = ("CNN, sees past boards", "LSTM / xLSTM, board averaged (mean)",
-                          "LSTM / xLSTM, squares kept apart (flatten, square)")
-    FAMILY = {"none": CNN, "mean": MEAN, "flatten": SQUARES, "square": SQUARES}
-    family_colour = alt.Color("family:N", title=None, scale=alt.Scale(
-        domain=[CNN, MEAN, SQUARES, "bot"], range=[BLUE, ORANGE, AQUA, "#a5a39b"]),
-        legend=alt.Legend(orient="top", labelLimit=400, columns=1))
-    BOARD_NAME = {"openings": "unfamiliar openings", "start": "normal start"}
-    return (
-        ARCHIVE, BLUE, BOARD_NAME, BOTS, CNN, CODES_TEXT, FAMILY, GREY, INK, MEAN, ORANGE, Path, ROOT, SQUARES,
-        alt, describe, family_colour, json, mo, pl,
-    )
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    # Fog of War: which model plays best?
-
-    Every training run enters with three checkpoints, and everyone plays everyone. Runs
+    **{FINAL}** is the final recipe. This notebook shows how strong it is, what each of its
+    parts added, and how it plays. Every training run enters with three checkpoints, and everyone plays everyone. Runs
     with the same settings but another seed count as **one model**. Scores are **points
     out of 100 games** (a win is 1, a draw ½), so 50 is average.
 
@@ -60,185 +33,11 @@ def _(mo):
     - **Unfamiliar openings**: positions the models never trained from. The fairer test.
     - **Normal start**: here a model can win with a few memorised lines.
 
-    The charts show the models **after the fix** of the move output (*a* in the brackets of the name). Those from
-    before it have the same charts in a section of their own at the end. In both, points count
-    the games against the other models **of that section**, so the two cannot be compared.
-    *Who beats whom?* shows how the new ones do against the old ones.
+    Points count the games against **all** models after the fix of the move output (*a* in the brackets of
+    the name), also when the charts show only some of them. The models from before the fix have
+    the same charts at the end, with points against each other, so the two cannot be compared.
     """)
     return
-
-
-@app.cell
-def _(ROOT, mo):
-    # another folder: marimo edit notebooks/fow/fow_leaderboard.py -- --results DIR
-    folder_input = mo.ui.text(value=str(mo.cli_args().get("results") or ROOT / "results"),
-                              label="folder of the leaderboard files", full_width=True)
-    folder_input
-    return (folder_input,)
-
-
-@app.cell
-def _(Path, folder_input, mo):
-    # When one of these files changes, every cell that names it runs again.
-    _folder = Path(folder_input.value)
-    summary_file = mo.watch.file(_folder / "leaderboard_fow_summary.json")
-    games_file = mo.watch.file(_folder / "leaderboard_fow.jsonl")
-    misty_file = mo.watch.file(_folder / "leaderboard_fow_misty.jsonl")
-    pairs_file = mo.watch.file(_folder / "leaderboard_fow_all_pairs.json")
-    return games_file, misty_file, pairs_file, summary_file
-
-
-@app.cell
-def _(ARCHIVE, Path, json, mo, summary_file):
-    _path = Path(summary_file)
-    mo.stop(not _path.exists(), mo.callout(mo.md(
-        f"No `{_path.name}` here yet. Fetch it with "
-        "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`, or make it "
-        "with `uv run python tools/leaderboard.py`."), kind="warn"))
-    summary = json.loads(_path.read_text())
-    # The models from before the fix have left the leaderboard; this is its last state with them.
-    archive = _path.parent / ARCHIVE
-    _path = archive / _path.name
-    before = json.loads(_path.read_text()) if _path.exists() else None
-    return archive, before, summary
-
-
-@app.cell
-def _(
-    FAMILY, Path, archive, before, describe, games_file, json, misty_file, mo, pl, summary,
-):
-    # One row per game and side: who played whom, and the points.
-    _path = Path(games_file)
-    mo.stop(not _path.exists(), mo.callout(mo.md(
-        f"`{_path.name}` is missing. Fetch it with "
-        "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`."), kind="warn"))
-    def is_old(run):
-        """A model from before the fix, not a bot."""
-        return run[0] == "v" and not describe(run).fixed
-
-    _rows, _runs = [], set()
-    for _from, _summary, _archived in ((_path, summary, False),
-                                       (archive / _path.name, before, True)):
-        if _summary is None or not _from.exists():
-            continue
-        _entered = {h["player"]: h["run"] for b in _summary["boards"].values()
-                    for h in b["habits"]}
-        _old = {_run: is_old(_run) for _run in set(_entered.values())}
-        _runs |= set(_old)
-        with _from.open() as _f:
-            for _line in _f:
-                _r = json.loads(_line)
-                _w, _b = _entered.get(_r["white"]), _entered.get(_r["black"])
-                # every game once: with an old model from the archive, all others from here
-                if (_r["winner"] == "error" or not _w or not _b
-                        or (_old[_w] or _old[_b]) != _archived):
-                    continue
-                _p = {"white": 1.0, "draw": 0.5, "black": 0.0}[_r["winner"]]
-                _rows += [(_r["board"], _w, _b, _p, _r["plies"], True),
-                          (_r["board"], _b, _w, 1 - _p, _r["plies"], False)]
-        # misty has a file of its own, with games against the models only
-        _misty = _from.with_name(misty_file.name)
-        for _line in _misty.read_text().splitlines() if _misty.exists() else []:
-            _r = json.loads(_line)
-            _w, _b = (p if p == "misty" else _entered.get(p) for p in (_r["white"], _r["black"]))
-            if _r["winner"] == "error" or not _w or not _b or _old[
-                    _b if _w == "misty" else _w] != _archived:
-                continue
-            _runs.add("misty")
-            _p = {"white": 1.0, "draw": 0.5, "black": 0.0}[_r["winner"]]
-            _rows += [(_r["board"], _w, _b, _p, _r["plies"], True),
-                      (_r["board"], _b, _w, 1 - _p, _r["plies"], False)]
-
-    # name, seed and family of every run; a bot is its own model
-    info = {}
-    for _run in sorted(_runs):
-        if _run[0] == "v":
-            _m = describe(_run)
-            info[_run] = {"model": _m.name, "seed": _m.seed, "family": FAMILY[_m.token],
-                          "bot": False, "fixed": _m.fixed}
-        else:
-            info[_run] = {"model": _run, "seed": None, "family": "bot", "bot": True, "fixed": False}
-    _info = pl.DataFrame([{"run": k, **v} for k, v in info.items()], infer_schema_length=None)
-    sides = (pl.DataFrame(_rows, orient="row", schema={
-                 "board": pl.String, "run": pl.String, "rival": pl.String,
-                 "points": pl.Float64, "plies": pl.Int64, "as_white": pl.Boolean})
-             .join(_info, on="run")
-             .join(_info.select(pl.col("run").alias("rival"),
-                                pl.col("model").alias("rival_model"),
-                                pl.col("bot").alias("rival_bot"),
-                                pl.col("fixed").alias("rival_fixed")), on="rival"))
-    return info, sides
-
-
-@app.cell
-def _(info, pl, sides):
-    # Points out of 100 against the other models of the same section, per run and per model.
-    # A model's own number is the mean of its runs, so every seed counts the same.
-    run_score = (
-        sides.filter(~pl.col("rival_bot"), ~pl.col("bot"), pl.col("run") != pl.col("rival"),
-                     pl.col("fixed") == pl.col("rival_fixed"))
-        .group_by("board", "run", "model", "seed", "family")
-        .agg((100 * pl.col("points").mean()).alias("score"), pl.len().alias("games")))
-    model_score = (
-        run_score.group_by("board", "model", "family")
-        .agg(pl.col("score").mean(), pl.len().alias("seeds"),
-             pl.col("run").sort().str.join(", ").alias("runs"))
-        .with_columns(pl.col("score").rank("ordinal", descending=True).over("board")
-                      .cast(pl.Int64).alias("rank"))
-        .sort("board", "rank"))
-
-    def seed_gap(board, names):
-        """How far apart two seeds of one model typically are, in points."""
-        t = (run_score.filter(pl.col("board") == board, pl.col("model").is_in(names)).group_by("model")
-             .agg(pl.col("score").var(), pl.len().alias("n")).filter(pl.col("n") > 1))
-        if not t.height:
-            return None
-        var = (t["score"] * (t["n"] - 1)).sum() / (t["n"] - 1).sum()
-        return (2 * var) ** 0.5
-
-    # Models after and before the fix of the move output; every chart shows one of the two.
-    fresh = sorted({i["model"] for i in info.values() if i["fixed"]})
-    old = sorted({i["model"] for i in info.values() if not i["fixed"] and not i["bot"]})
-    ENOUGH = 8  # runs, for what is said about the runs as a whole
-
-    return ENOUGH, fresh, model_score, old, run_score, seed_gap
-
-
-@app.cell
-def _(before, info, pl, summary):
-    # What each run does with its chances, its three checkpoints together.
-    HABITS = {
-        "takes a free piece": ("piece_taken", "piece_free", "of 100 chances", "more is better"),
-        "takes the enemy king": ("king_taken", "king_free", "of 100 chances", "more is better"),
-        "leaves a piece hanging": ("piece_left", "moves", "of 100 moves", "less is better"),
-        "leaves its king open": ("king_left_avoidable", "moves", "of 100 moves",
-                                 "less is better"),
-    }
-    habits = pl.concat([
-        pl.DataFrame([{k: v for k, v in h.items() if k != "worst"} for h in d["habits"]
-                      if part is summary or not (info[h["run"]]["fixed"] or info[h["run"]]["bot"])],
-                     infer_schema_length=None)
-        .group_by("run").agg(
-            *[(100 * pl.col(a).sum() / pl.col(b).sum()).alias(name)
-              for name, (a, b, _, _) in HABITS.items()],
-            (100 * pl.col("repeated").sum() / pl.col("games").sum()).alias("repeated"))
-        .with_columns(pl.lit(board).alias("board"))
-        for part in (summary, before) if part
-        for board, d in part["boards"].items() if d["habits"]])
-    habits = habits.with_columns(
-        pl.col("run").replace_strict({r: i["family"] for r, i in info.items()}).alias("family"),
-        pl.col("run").replace_strict({r: i["model"] for r, i in info.items()}).alias("model"))
-    return HABITS, habits
-
-
-@app.cell
-def _(BOARD_NAME, mo, model_score):
-    _there = set(model_score["board"])
-    board_pick = mo.ui.radio(
-        options={BOARD_NAME[b]: b for b in ("openings", "start") if b in _there},
-        value=next(BOARD_NAME[b] for b in ("openings", "start") if b in _there),
-        inline=True, label="**Show games from**")
-    return (board_pick,)
 
 
 @app.cell
@@ -296,7 +95,8 @@ def _(
         if _gap:
             _lines.append(
                 f"**How much to trust a gap:** two seeds of the same model are typically "
-                f"{_gap:.0f} points apart, so a gap of that size between two models means nothing.")
+                f"{_gap:.0f} points apart, so a gap of that size between two models means nothing. "
+                "Seeds that were trained for different numbers of steps add to it.")
         return mo.vstack([
             mo.callout(mo.md(f"### In short: {BOARD_NAME[_b]}\n\n"
                              + "\n".join(f"- {_l}" for _l in _lines)), kind="info"),
@@ -308,9 +108,182 @@ def _(
     return NOTHING, show_summary
 
 
+@app.cell(hide_code=True)
+def _(board_pick):
+    board_pick
+    return
+
+
+@app.cell(hide_code=True)
+def _(BOARD_NAME, BOTS, FINAL, STEPS, board_pick, habits, info, mo, model_score, pl, run_score, sides, summary):
+    # The final model in numbers, for the chosen start.
+    def _show():
+        b = board_pick.value
+        runs = run_score.filter(pl.col("board") == b, pl.col("model") == FINAL).sort("seed")
+        if not runs.height:
+            return mo.md("*The final model is not on the leaderboard yet.*")
+        row = model_score.filter(pl.col("board") == b, pl.col("model") == FINAL).row(0, named=True)
+        of = model_score.filter(pl.col("board") == b, pl.col("fixed")).sort("score", descending=True)
+        lines = [f"**Place {of['model'].to_list().index(FINAL) + 1} of {of.height}** by the average of its runs, "
+                 f"**{row['score']:.0f} points** out of 100 against the other models."]
+        mine = sides.filter(pl.col("board") == b, pl.col("model") == FINAL)
+        bots = [(bot, 100 * mine.filter(pl.col("rival") == bot)["points"].mean())
+                for bot in reversed(BOTS) if mine.filter(pl.col("rival") == bot).height]
+        lines.append("**Against the bots:** " + ", ".join(f"{bot} **{x:.0f}**" for bot, x in bots) + ".")
+        before = list(STEPS)[-2]
+        direct = mine.filter(pl.col("rival_model") == (before or ""))
+        if direct.height:
+            lines.append(f"**Against the step before it**, {before}: "
+                         f"{100 * direct['points'].mean():.0f} points in {direct.height} direct games.")
+        h = habits.filter(pl.col("board") == b, pl.col("model") == FINAL)
+        if h.height:
+            lines.append(f"**Chances:** it takes a free piece {h['takes a free piece'].mean():.0f} and the enemy "
+                         f"king {h['takes the enemy king'].mean():.0f} times out of 100, and leaves a piece hanging "
+                         f"in {h['leaves a piece hanging'].mean():.0f} of 100 moves.")
+        table = ["| run | seed | trained to | checkpoints here | points |", "|---|---|---|---|---|"]
+        for run in runs.iter_rows(named=True):
+            entry = summary["selection"][run["run"]]
+            table.append(f"| {run['run']} | {run['seed']} | {entry['last'] // 1000}k steps | "
+                         + ", ".join(f"{x // 1000}k" for x in entry["steps"]) + f" | {run['score']:.0f} |")
+        if len({summary["selection"][x]["last"] for x in runs["run"]}) > 1:
+            table += ["", "*Its runs are not equally long yet, so the average is too low.*"]
+        return mo.callout(mo.md(f"### {FINAL}: {BOARD_NAME[b]}\n\n" + "\n".join(f"- {x}" for x in lines)
+                                + "\n\n" + "\n".join(table)), kind="success")
+
+    _show()
+    return
+
+
+@app.cell(hide_code=True)
+def _(FINAL, ROOT, info, json, mo):
+    # Its settings, read from the config of its first run.
+    def _show():
+        runs = sorted(r for r, i in info.items() if i["model"] == FINAL)
+        path = ROOT / "checkpoints" / runs[0] / "config.json" if runs else None
+        if path is None or not path.exists():
+            return mo.md("")
+        cfg = json.loads(path.read_text())
+        net, rnad, train = cfg["network"], cfg["rnad"], cfg["train"]
+        kinds = ["sLSTM" if i in net["xlstm_slstm_at"] else "mLSTM" for i in range(net["mixer_layers"])]
+        rows = [
+            ("Network", "encoder", f"{net['enc_blocks']} blocks, {net['channels']} channels", "`network.enc_blocks`, `channels`"),
+            ("", "memory", f"one per square, {net['square_dim']} wide: {', '.join(kinds)}", "`network.token`, `square_dim`"),
+            ("", "input", f"{cfg['encoding']['history']} position, turned to the own side (*o*)", "`network.own_view`"),
+            ("", "move scores", "read at the square the piece starts from (*a*)", "`network.aligned_moves`"),
+            ("R-NaD", "regularisation η", f"{rnad['eta']:g}, new target every {rnad['iteration_steps']:,} steps", "`rnad.eta`, `iteration_steps`"),
+            ("", "critic", "a second network of the same size scores every move (*c*)", "`rnad.q_critic`"),
+            ("", "played result", f"corrects the critic with weight {rnad['q_correction']:g} (*p*)", "`rnad.q_correction`"),
+            ("", "material", "P N B R Q = " + " ".join(f"{x:g}" for x in rnad["material"]) + " (*m*)", "`rnad.material`"),
+            ("", "c_clip", f"{rnad['c_clip']:g}", "`rnad.c_clip`"),
+            ("Training", "learning rate", f"{rnad['lr']:g}, {rnad['lr_schedule']}", "`rnad.lr`"),
+            ("", "batch", f"{train['batch_trajectories']} games per step", "`train.batch_trajectories`"),
+            ("", "new games", f"{train['drain_per_cycle']} per step", "`train.drain_per_cycle`"),
+        ]
+        return mo.accordion({"The settings of the final model": mo.md(
+            "| | setting | value | option |\n|---|---|---|---|\n"
+            + "\n".join(f"| {'**' + a + '**' if a else ''} | {b} | {c} | {d} |" for a, b, c, d in rows))})
+
+    _show()
+    return
+
+
 @app.cell
-def _(board_pick, fresh, mo, show_summary):
-    mo.vstack([board_pick, show_summary(fresh)])
+def _(mo):
+    mo.md("""
+    ## What did each part add?
+
+    The steps to the final recipe, from top to bottom; each has everything above it. **Left:** points
+    against all models after the fix, the bar is the average and each dot one training run.
+    **Right:** points in the direct games against the step before; past 50 the new part won.
+
+    The runs are not equally long (the number of steps is next to the name), and longer training
+    also helps. So this shows the way to the final model. For the gain of a single part,
+    compare runs at the same step.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(BLUE, INK, ORANGE, STEPS, alt, board_pick, mo, pl, run_score, sides, summary):
+    def _show():
+        b = board_pick.value
+        runs = run_score.filter(pl.col("board") == b, pl.col("model").is_in(list(STEPS)))
+        if not runs.height:
+            return mo.md("*No models here yet.*")
+        there, rows, before = set(runs["model"]), [], None
+        for name, what in STEPS.items():
+            if name not in there:
+                continue
+            part = runs.filter(pl.col("model") == name)
+            last = sorted({summary["selection"][x]["last"] // 1000 for x in part["run"]})
+            direct = sides.filter(pl.col("board") == b, pl.col("model") == name, pl.col("rival_model") == (before or ""))
+            rows.append({"model": name, "label": f"{what}  ({'-'.join(map(str, [last[0], last[-1]][:len(last)]))}k)",
+                         "score": part["score"].mean(), "seeds": part.height, "before": before,
+                         "direct": 100 * direct["points"].mean() if direct.height else None,
+                         "games": direct.height})
+            before = name
+        t = pl.DataFrame(rows, infer_schema_length=None)
+        dots = runs.join(t.select("model", "label"), on="model")
+        y = lambda labels: alt.Y("label:N", sort=t["label"].to_list(), title=None, axis=alt.Axis(
+            labelLimit=330, labelFontSize=12, ticks=False, domain=False, labels=labels))
+        x = lambda col, title: alt.X(f"{col}:Q", title=title, scale=alt.Scale(domain=[0, 100]))
+        even = alt.Chart(pl.DataFrame({"x": [50]})).mark_rule(color=INK, strokeDash=[4, 4]).encode(x="x:Q")
+        left = (alt.Chart(t).mark_bar(opacity=0.35, height=16, cornerRadiusEnd=4, color=BLUE).encode(
+                    x=x("score", "points against all models"), y=y(True),
+                    tooltip=["model", alt.Tooltip("score:Q", format=".1f"), "seeds"])
+                + even
+                + alt.Chart(dots).mark_circle(size=75, opacity=1, color=BLUE, stroke="white", strokeWidth=1).encode(
+                    x="score:Q", y=y(True), tooltip=["run", "seed", alt.Tooltip("score:Q", format=".1f"), "games"])
+                + alt.Chart(t).mark_text(align="right", color=INK, fontSize=12).encode(
+                    x=alt.value(335), y=y(True), text=alt.Text("score:Q", format=".0f")))
+        d = t.filter(pl.col("direct").is_not_null())
+        right = (alt.Chart(d).mark_bar(opacity=0.6, height=16, cornerRadiusEnd=4).encode(
+                     x=x("direct", "points against the step before"), y=y(False),
+                     color=alt.condition("datum.direct > 50", alt.value(BLUE), alt.value(ORANGE)),
+                     tooltip=["model", alt.Tooltip("before:N", title="against"),
+                              alt.Tooltip("direct:Q", format=".1f"), "games"])
+                 + even
+                 + alt.Chart(d).mark_text(align="right", color=INK, fontSize=12).encode(
+                     x=alt.value(235), y=y(False), text=alt.Text("direct:Q", format=".0f")))
+        return mo.ui.altair_chart(alt.hconcat(
+            left.properties(width=340, height=alt.Step(30)), right.properties(width=240, height=alt.Step(30)),
+            spacing=30).resolve_scale(y="shared"), chart_selection=False, legend_selection=False)
+
+    _show()
+    return
+
+
+@app.cell
+def _(CODES_TEXT, mo):
+    mo.md(f"""
+    **Letters in brackets** are the settled parts of the recipe: {CODES_TEXT}. What is still
+    being tested is written out.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(FINAL, mo):
+    scope_pick = mo.ui.radio(
+        options={"the steps to the final model": "steps", "all models after the fix": "all"},
+        value="the steps to the final model", inline=True, label="**Models in the charts below**")
+    mo.vstack([mo.md(f"""
+    # Comparison with the other models
+
+    The same questions for each model. **{FINAL}** is in bold.
+    """), scope_pick])
+    return (scope_pick,)
+
+
+@app.cell
+def _(STEPS, fresh, scope_pick):
+    shown = [m for m in fresh if scope_pick.value == "all" or m in STEPS]
+    return (shown,)
+
+
+@app.cell
+def _(show_summary, shown):
+    show_summary(shown)
     return
 
 
@@ -354,7 +327,7 @@ def _(board_pick, model_score, order_pick, pl, run_score):
 
 @app.cell
 def _(
-    INK, NOTHING, alt, board_pick, family_colour, mo, order_pick, ordered, pl, run_score, sides,
+    INK, NOTHING, alt, bold_final, board_pick, family_colour, mo, order_pick, ordered, pl, run_score, sides,
 ):
     def show_strength(names):
         """Points against the other models, per model and run."""
@@ -372,7 +345,8 @@ def _(
                        ).sort(order_pick.value, "score", "model", descending=[True, True, False])
         _r = run_score.filter(pl.col("board") == board_pick.value, pl.col("model").is_in(names))
         _y = alt.Y("model:N", sort=_m["model"].to_list(), title=None,
-                   axis=alt.Axis(labelLimit=290, labelFontSize=12, ticks=False, domain=False))
+                   axis=alt.Axis(labelLimit=290, labelFontSize=12, labelFontWeight=bold_final, ticks=False,
+                                 domain=False))
         _x = alt.X("score:Q", title="points out of 100 games against the models",
                    scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(tickCount=10))
         _bars = alt.Chart(_m).mark_bar(opacity=0.35, height=14, cornerRadiusEnd=4).encode(
@@ -401,19 +375,16 @@ def _(
 
 
 @app.cell
-def _(fresh, show_strength):
-    show_strength(fresh)
+def _(show_strength, shown):
+    show_strength(shown)
     return
 
 
 @app.cell
-def _(CODES_TEXT, mo):
-    mo.md(f"""
-    **Letters in brackets** are the settled parts of the recipe: {CODES_TEXT}. What is still
-    being tested is written out.
-
+def _(mo):
+    mo.md("""
     *CNN: H is how many past boards it sees, η how strongly training is held back.
-    LSTM / xLSTM: token type and size (width x layers). enc8 and enc16: 8 or 16 encoder
+    LSTM / xLSTM: token type and size (width x layers). ch176: 176 channels instead of 128. enc8 and enc16: 8 or 16 encoder
     blocks instead of 4. +openings: half of the training games started from balanced
     openings. batch, c_clip, neurd_clip, value: training settings that differ from the usual
     ones. The types differ in more than the network:
@@ -441,7 +412,7 @@ def _(mo):
 
 
 @app.cell
-def _(BLUE, INK, NOTHING, ORANGE, alt, board_pick, mo, ordered, pl, sides):
+def _(BLUE, INK, NOTHING, ORANGE, alt, bold_final, board_pick, mo, ordered, pl, sides):
     def show_bots(names):
         """Points against each bot, per model and run."""
         _order = ordered(names)["model"].to_list()
@@ -460,7 +431,8 @@ def _(BLUE, INK, NOTHING, ORANGE, alt, board_pick, mo, ordered, pl, sides):
             if not _m.height:
                 continue
             _y = alt.Y("model:N", sort=_order, title=None, axis=alt.Axis(
-                labelLimit=290, labelFontSize=12, labels=not _panels, ticks=False, domain=False))
+                labelLimit=290, labelFontSize=12, labelFontWeight=bold_final, labels=not _panels,
+                ticks=False, domain=False))
             _x = alt.X("score:Q", title="points out of 100 games", scale=alt.Scale(domain=[0, 100]),
                        axis=alt.Axis(values=[0, 25, 50, 75, 100]))
             _colour = alt.condition("datum.score > 50", alt.value(BLUE), alt.value(ORANGE))
@@ -488,8 +460,8 @@ def _(BLUE, INK, NOTHING, ORANGE, alt, board_pick, mo, ordered, pl, sides):
 
 
 @app.cell
-def _(fresh, show_bots):
-    show_bots(fresh)
+def _(show_bots, shown):
+    show_bots(shown)
     return
 
 
@@ -533,7 +505,7 @@ def _(Path, archive, board_pick, info, json, misty_file, pl):
 
 
 @app.cell
-def _(INK, alt, family_colour, misty_runs, mo, ordered, pl):
+def _(INK, alt, bold_final, family_colour, misty_runs, mo, ordered, pl):
     def show_misty(names):
         """Points and game length against misty, per model and run."""
         _ranked = ordered(names)
@@ -549,7 +521,8 @@ def _(INK, alt, family_colour, misty_runs, mo, ordered, pl):
             _x = alt.X(f"{_col}:Q", title=_title, scale=alt.Scale(
                 domain=[0, max(_least, 1.1 * _runs[_col].max())], nice=True))
             _y = alt.Y("model:N", sort=_order, title=None, axis=alt.Axis(
-                labelLimit=290, labelFontSize=12, labels=not _panels, ticks=False, domain=False))
+                labelLimit=290, labelFontSize=12, labelFontWeight=bold_final, labels=not _panels,
+                ticks=False, domain=False))
             _bars = alt.Chart(_means).mark_bar(opacity=0.35, height=14, cornerRadiusEnd=4).encode(
                 x=_x, y=_y, color=family_colour,
                 tooltip=["model", alt.Tooltip(f"{_col}:Q", format=".1f"), "seeds", "games"])
@@ -568,8 +541,8 @@ def _(INK, alt, family_colour, misty_runs, mo, ordered, pl):
 
 
 @app.cell
-def _(fresh, show_misty):
-    show_misty(fresh)
+def _(show_misty, shown):
+    show_misty(shown)
     return
 
 
@@ -618,8 +591,8 @@ def _(BOARD_NAME, INK, NOTHING, alt, family_colour, mo, model_score, pl):
 
 
 @app.cell
-def _(fresh, show_ranks):
-    show_ranks(fresh)
+def _(show_ranks, shown):
+    show_ranks(shown)
     return
 
 
@@ -637,7 +610,7 @@ def _(mo):
 
 @app.cell
 def _(
-    BOTS, CNN, GREY, HABITS, INK, MEAN, NOTHING, SQUARES, alt, board_pick, family_colour, habits, mo,
+    BOTS, CNN, GREY, HABITS, INK, MEAN, NOTHING, SQUARES, alt, bold_final, board_pick, family_colour, habits, mo,
     ordered, pl,
 ):
     def show_chances(names):
@@ -666,7 +639,7 @@ def _(
             _base = alt.Chart(_g.select("family", "who", pl.col(_name).alias("rate"))).encode(
                 x=alt.X("rate:Q", title=None, axis=None, scale=alt.Scale(domain=[0, 112])),
                 y=alt.Y("who:N", sort=_order, title=None, axis=alt.Axis(
-                    labels=_i % 2 == 0, labelLimit=290, labelFontSize=12, ticks=False,
+                    labels=_i % 2 == 0, labelLimit=290, labelFontSize=12, labelFontWeight=bold_final, ticks=False,
                     domain=False)))
             _panels.append((
                 _base.mark_bar(height=16, cornerRadiusEnd=4).encode(
@@ -686,8 +659,8 @@ def _(
 
 
 @app.cell
-def _(fresh, show_chances):
-    show_chances(fresh)
+def _(show_chances, shown):
+    show_chances(shown)
     return
 
 
@@ -740,8 +713,8 @@ def _(ENOUGH, HABITS, INK, alt, board_pick, family_colour, habits, mo, pl, run_s
 
 
 @app.cell
-def _(fresh, show_winners):
-    show_winners(fresh)
+def _(show_winners, shown):
+    show_winners(shown)
     return
 
 
@@ -794,8 +767,8 @@ def _(BOARD_NAME, ENOUGH, NOTHING, board_pick, games_between, habits, mo, pl, ru
 
 
 @app.cell
-def _(fresh, say_length):
-    say_length(fresh)
+def _(say_length, shown):
+    say_length(shown)
     return
 
 
@@ -825,8 +798,8 @@ def _(BOARD_NAME, INK, NOTHING, alt, games_between, mo, pl):
 
 
 @app.cell
-def _(fresh, show_length):
-    show_length(fresh)
+def _(show_length, shown):
+    show_length(shown)
     return
 
 
@@ -887,7 +860,7 @@ def _(board_pick, habits, pl, sides):
 
 
 @app.cell
-def _(INK, NOTHING, alt, defence, defence_pick, family_colour, mo, ordered, pl):
+def _(INK, NOTHING, alt, bold_final, defence, defence_pick, family_colour, mo, ordered, pl):
     def show_defence(names):
         """The picked number, per model and run."""
         _title, _less, _d = defence[defence_pick.value]
@@ -903,7 +876,7 @@ def _(INK, NOTHING, alt, defence, defence_pick, family_colour, mo, ordered, pl):
                            zero=False)
         _x = alt.X("value:Q", title=_title, scale=_scale, axis=alt.Axis(tickCount=8))
         _y = alt.Y("model:N", sort=_m["model"].to_list(), title=None, axis=alt.Axis(
-            labelLimit=290, labelFontSize=13, ticks=False, domain=False, grid=True,
+            labelLimit=290, labelFontSize=13, labelFontWeight=bold_final, ticks=False, domain=False, grid=True,
             gridColor="#eeeeee"))
         _tip = alt.Tooltip("value:Q", title=defence_pick.value, format=".1f")
         _range = alt.Chart(_m).mark_rule(strokeWidth=3, opacity=0.35).encode(
@@ -921,8 +894,8 @@ def _(INK, NOTHING, alt, defence, defence_pick, family_colour, mo, ordered, pl):
 
 
 @app.cell
-def _(fresh, show_defence):
-    show_defence(fresh)
+def _(show_defence, shown):
+    show_defence(shown)
     return
 
 
@@ -952,8 +925,8 @@ def _(BOARD_NAME, ENOUGH, board_pick, defence, mo, pl, run_score):
 
 
 @app.cell
-def _(fresh, say_defence):
-    say_defence(fresh)
+def _(say_defence, shown):
+    say_defence(shown)
     return
 
 
@@ -974,7 +947,7 @@ def _(mo):
 
 @app.cell
 def _(
-    BOTS, NOTHING, Path, alt, board_pick, info, json, mo, model_score, old, pairs_file, pl, sides,
+    BOTS, NOTHING, Path, alt, bold_final, board_pick, info, json, mo, model_score, old, pairs_file, pl, sides,
 ):
     def show_pairs(names):
         """Points of every model against every other one."""
@@ -1004,9 +977,9 @@ def _(
                    pl.col("games").sum()))
         _base = alt.Chart(_c).encode(
             x=alt.X("rival_model:N", sort=_order, title=None, axis=alt.Axis(
-                orient="top", labelAngle=-50, labelLimit=290, ticks=False, domain=False)),
+                orient="top", labelAngle=-50, labelLimit=290, labelFontWeight=bold_final, ticks=False, domain=False)),
             y=alt.Y("model:N", sort=_order, title=None, axis=alt.Axis(
-                labelLimit=290, ticks=False, domain=False)),
+                labelLimit=290, labelFontWeight=bold_final, ticks=False, domain=False)),
             tooltip=["model", alt.Tooltip("rival_model:N", title="against"),
                      alt.Tooltip("score:Q", format=".0f"), "games"])
         return mo.ui.altair_chart((
@@ -1024,8 +997,8 @@ def _(
 
 
 @app.cell
-def _(fresh, show_pairs):
-    show_pairs(fresh)
+def _(show_pairs, shown):
+    show_pairs(shown)
     return
 
 
@@ -1193,8 +1166,8 @@ def _(NOTHING, info, mo, pl, quality, rated, show_elo):
 
 
 @app.cell
-def _(fresh, show_details):
-    show_details(fresh)
+def _(show_details, shown):
+    show_details(shown)
     return
 
 
@@ -1204,8 +1177,7 @@ def _(mo):
     # Before the fix
 
     The same questions for the models that read nearly every move's score from the wrong
-    square (up to v0.132). They are here for what they say about the types and habits, until
-    enough runs with the fix are in. The choices above (start, order, defence) count here too.
+    square (up to v0.132). They are here for what they say about the types and habits. The choices above (start, order, defence) count here too.
     """)
     return
 
@@ -1229,6 +1201,219 @@ def _(
         "Details": show_details(old),
     }, multiple=True)
     return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    # Data
+
+    Where the numbers above come from. marimo runs the cells in the order they need each other, not from top to bottom.
+    """)
+    return
+
+
+@app.cell
+def _():
+    import json
+    from pathlib import Path
+
+    import altair as alt
+    import marimo as mo
+    import polars as pl
+    from fow_models import ARCHIVE, CODES_TEXT, FINAL, STEPS, describe
+
+    ROOT = Path(__file__).resolve().parents[2]
+    BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
+    GREY, INK = "#d3d2cc", "#52514e"
+    BOTS = ["random", "attacker", "stockfish", "misty"]
+    # what a model is, in words; the order is the order of the colours
+    CNN, MEAN, SQUARES = ("CNN, sees past boards", "LSTM / xLSTM, board averaged (mean)",
+                          "LSTM / xLSTM, squares kept apart (flatten, square)")
+    FAMILY = {"none": CNN, "mean": MEAN, "flatten": SQUARES, "square": SQUARES}
+    family_colour = alt.Color("family:N", title=None, scale=alt.Scale(
+        domain=[CNN, MEAN, SQUARES, "bot"], range=[BLUE, ORANGE, AQUA, "#a5a39b"]),
+        legend=alt.Legend(orient="top", labelLimit=400, columns=1))
+    # the final model stands out on every axis with model names
+    bold_final = alt.condition(f"datum.value == '{FINAL}'", alt.value("bold"), alt.value("normal"))
+    BOARD_NAME = {"openings": "unfamiliar openings", "start": "normal start"}
+    return (
+        ARCHIVE, BLUE, BOARD_NAME, BOTS, CNN, CODES_TEXT, FAMILY, FINAL, GREY, INK, MEAN, ORANGE, Path, ROOT,
+        SQUARES, STEPS, alt, bold_final, describe, family_colour, json, mo, pl,
+    )
+
+
+@app.cell
+def _(ROOT, mo):
+    # another folder: marimo edit notebooks/fow/fow_leaderboard.py -- --results DIR
+    folder_input = mo.ui.text(value=str(mo.cli_args().get("results") or ROOT / "results"),
+                              label="folder of the leaderboard files", full_width=True)
+    folder_input
+    return (folder_input,)
+
+
+@app.cell
+def _(Path, folder_input, mo):
+    # When one of these files changes, every cell that names it runs again.
+    _folder = Path(folder_input.value)
+    summary_file = mo.watch.file(_folder / "leaderboard_fow_summary.json")
+    games_file = mo.watch.file(_folder / "leaderboard_fow.jsonl")
+    misty_file = mo.watch.file(_folder / "leaderboard_fow_misty.jsonl")
+    pairs_file = mo.watch.file(_folder / "leaderboard_fow_all_pairs.json")
+    return games_file, misty_file, pairs_file, summary_file
+
+
+@app.cell
+def _(ARCHIVE, Path, json, mo, summary_file):
+    _path = Path(summary_file)
+    mo.stop(not _path.exists(), mo.callout(mo.md(
+        f"No `{_path.name}` here yet. Fetch it with "
+        "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`, or make it "
+        "with `uv run python tools/leaderboard.py`."), kind="warn"))
+    summary = json.loads(_path.read_text())
+    # The models from before the fix have left the leaderboard; this is its last state with them.
+    archive = _path.parent / ARCHIVE
+    _path = archive / _path.name
+    before = json.loads(_path.read_text()) if _path.exists() else None
+    return archive, before, summary
+
+
+@app.cell
+def _(
+    FAMILY, Path, archive, before, describe, games_file, json, misty_file, mo, pl, summary,
+):
+    # One row per game and side: who played whom, and the points.
+    _path = Path(games_file)
+    mo.stop(not _path.exists(), mo.callout(mo.md(
+        f"`{_path.name}` is missing. Fetch it with "
+        "`uv run --extra clearml python tools/clearml_pull.py --ladder-only`."), kind="warn"))
+    def is_old(run):
+        """A model from before the fix, not a bot."""
+        return run[0] == "v" and not describe(run).fixed
+
+    _rows, _runs = [], set()
+    for _from, _summary, _archived in ((_path, summary, False),
+                                       (archive / _path.name, before, True)):
+        if _summary is None or not _from.exists():
+            continue
+        _entered = {h["player"]: h["run"] for b in _summary["boards"].values()
+                    for h in b["habits"]}
+        _old = {_run: is_old(_run) for _run in set(_entered.values())}
+        _runs |= set(_old)
+        with _from.open() as _f:
+            for _line in _f:
+                _r = json.loads(_line)
+                _w, _b = _entered.get(_r["white"]), _entered.get(_r["black"])
+                # every game once: with an old model from the archive, all others from here
+                if (_r["winner"] == "error" or not _w or not _b
+                        or (_old[_w] or _old[_b]) != _archived):
+                    continue
+                _p = {"white": 1.0, "draw": 0.5, "black": 0.0}[_r["winner"]]
+                _rows += [(_r["board"], _w, _b, _p, _r["plies"], True),
+                          (_r["board"], _b, _w, 1 - _p, _r["plies"], False)]
+        # misty has a file of its own, with games against the models only
+        _misty = _from.with_name(misty_file.name)
+        for _line in _misty.read_text().splitlines() if _misty.exists() else []:
+            _r = json.loads(_line)
+            _w, _b = (p if p == "misty" else _entered.get(p) for p in (_r["white"], _r["black"]))
+            if _r["winner"] == "error" or not _w or not _b or _old[
+                    _b if _w == "misty" else _w] != _archived:
+                continue
+            _runs.add("misty")
+            _p = {"white": 1.0, "draw": 0.5, "black": 0.0}[_r["winner"]]
+            _rows += [(_r["board"], _w, _b, _p, _r["plies"], True),
+                      (_r["board"], _b, _w, 1 - _p, _r["plies"], False)]
+
+    # name, seed and family of every run; a bot is its own model
+    info = {}
+    for _run in sorted(_runs):
+        if _run[0] == "v":
+            _m = describe(_run)
+            info[_run] = {"model": _m.name, "seed": _m.seed, "family": FAMILY[_m.token],
+                          "bot": False, "fixed": _m.fixed}
+        else:
+            info[_run] = {"model": _run, "seed": None, "family": "bot", "bot": True, "fixed": False}
+    _info = pl.DataFrame([{"run": k, **v} for k, v in info.items()], infer_schema_length=None)
+    sides = (pl.DataFrame(_rows, orient="row", schema={
+                 "board": pl.String, "run": pl.String, "rival": pl.String,
+                 "points": pl.Float64, "plies": pl.Int64, "as_white": pl.Boolean})
+             .join(_info, on="run")
+             .join(_info.select(pl.col("run").alias("rival"),
+                                pl.col("model").alias("rival_model"),
+                                pl.col("bot").alias("rival_bot"),
+                                pl.col("fixed").alias("rival_fixed")), on="rival"))
+    return info, sides
+
+
+@app.cell
+def _(info, pl, sides):
+    # Points out of 100 against the other models of the same section, per run and per model.
+    # A model's own number is the mean of its runs, so every seed counts the same.
+    run_score = (
+        sides.filter(~pl.col("rival_bot"), ~pl.col("bot"), pl.col("run") != pl.col("rival"),
+                     pl.col("fixed") == pl.col("rival_fixed"))
+        .group_by("board", "run", "model", "seed", "family", "fixed")
+        .agg((100 * pl.col("points").mean()).alias("score"), pl.len().alias("games")))
+    model_score = (
+        run_score.group_by("board", "model", "family")
+        .agg(pl.col("score").mean(), pl.len().alias("seeds"), pl.col("fixed").first(),
+             pl.col("run").sort().str.join(", ").alias("runs"))
+        .with_columns(pl.col("score").rank("ordinal", descending=True).over("board")
+                      .cast(pl.Int64).alias("rank"))
+        .sort("board", "rank"))
+
+    def seed_gap(board, names):
+        """How far apart two seeds of one model typically are, in points."""
+        t = (run_score.filter(pl.col("board") == board, pl.col("model").is_in(names)).group_by("model")
+             .agg(pl.col("score").var(), pl.len().alias("n")).filter(pl.col("n") > 1))
+        if not t.height:
+            return None
+        var = (t["score"] * (t["n"] - 1)).sum() / (t["n"] - 1).sum()
+        return (2 * var) ** 0.5
+
+    # Models after and before the fix of the move output; every chart shows one of the two.
+    fresh = sorted({i["model"] for i in info.values() if i["fixed"]})
+    old = sorted({i["model"] for i in info.values() if not i["fixed"] and not i["bot"]})
+    ENOUGH = 8  # runs, for what is said about the runs as a whole
+
+    return ENOUGH, fresh, model_score, old, run_score, seed_gap
+
+
+@app.cell
+def _(before, info, pl, summary):
+    # What each run does with its chances, its three checkpoints together.
+    HABITS = {
+        "takes a free piece": ("piece_taken", "piece_free", "of 100 chances", "more is better"),
+        "takes the enemy king": ("king_taken", "king_free", "of 100 chances", "more is better"),
+        "leaves a piece hanging": ("piece_left", "moves", "of 100 moves", "less is better"),
+        "leaves its king open": ("king_left_avoidable", "moves", "of 100 moves",
+                                 "less is better"),
+    }
+    habits = pl.concat([
+        pl.DataFrame([{k: v for k, v in h.items() if k != "worst"} for h in d["habits"]
+                      if part is summary or not (info[h["run"]]["fixed"] or info[h["run"]]["bot"])],
+                     infer_schema_length=None)
+        .group_by("run").agg(
+            *[(100 * pl.col(a).sum() / pl.col(b).sum()).alias(name)
+              for name, (a, b, _, _) in HABITS.items()],
+            (100 * pl.col("repeated").sum() / pl.col("games").sum()).alias("repeated"))
+        .with_columns(pl.lit(board).alias("board"))
+        for part in (summary, before) if part
+        for board, d in part["boards"].items() if d["habits"]])
+    habits = habits.with_columns(
+        pl.col("run").replace_strict({r: i["family"] for r, i in info.items()}).alias("family"),
+        pl.col("run").replace_strict({r: i["model"] for r, i in info.items()}).alias("model"))
+    return HABITS, habits
+
+
+@app.cell
+def _(BOARD_NAME, mo, model_score):
+    _there = set(model_score["board"])
+    board_pick = mo.ui.radio(
+        options={BOARD_NAME[b]: b for b in ("openings", "start") if b in _there},
+        value=next(BOARD_NAME[b] for b in ("openings", "start") if b in _there),
+        inline=True, label="**Show games from**")
+    return (board_pick,)
 
 
 if __name__ == "__main__":

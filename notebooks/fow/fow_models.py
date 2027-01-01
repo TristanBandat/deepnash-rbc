@@ -22,21 +22,39 @@ BASELINES = {
     "CNN, training settings": "CNN H8 η0.5",
 }
 
-# The settled parts of the recipe, one letter each in the names: "[s64acpo]" has all four. What
+# The settled parts of the recipe, one letter each in the names: "[s64acpom]" has all five. What
 # is still being tested is written out; once settled, it can get a letter here.
 CODES = {
     "a": "**a**ligned, reads each move's score at the right square",
     "c": "**c**ritic, a second network scores every legal move during training",
     "p": "**p**layed result, corrects the critic's scores with how the played move turned out",
     "o": "**o**wn view, the board is turned to the player's own side",
+    "m": "**m**aterial, the reward comes with the moves that win or lose pieces (needs c_clip 0.3)",
 }
-# What the memory works on, in front of those letters. The number is its width, "m" alone is 128 wide with 2 layers.
+# What the memory works on, in front of those letters. The number is its width, "avg" alone is 128 wide with 2 layers.
 TOKENS = {
     "s64": "one memory for every **s**quare, 64 wide",
     "f128": "one memory for the board, which is **f**lattened, 128 wide",
-    "m": "one memory for the board, from the **m**ean over the squares",
+    "avg": "one memory for the board, from the **av**era**g**e over the squares",
 }
 CODES_TEXT = "; ".join(f"*{code}* = {text}" for code, text in (TOKENS | CODES).items())
+
+# The final recipe, which the notebooks are about, and the steps that led to it.
+FINAL = "xLSTM [s64acpom]"
+STEPS = {
+    "xLSTM [s64a]": "every move's score read at the right square",
+    "xLSTM [s64ac]": "+ critic that scores every move",
+    "xLSTM [s64acp]": "+ result of the played move",
+    "xLSTM [s64acpo]": "+ board turned to the own side",
+    "xLSTM c_clip0.3 [s64acpo]": "+ c_clip 0.3",
+    FINAL: "+ material in the reward",
+}
+# The final recipe in other sizes (sweeps/sweep_fow_scaling.json): weights of the policy network.
+SIZES = {
+    "xLSTM ch88 [s44acpom]": "half, 0.69M weights",
+    FINAL: "final model, 1.41M weights",
+    "xLSTM ch176 [s88acpom]": "double, 2.62M weights",
+}
 
 # The results of the models from before the fix. They are complete: those models have left
 # the ladder and the leaderboard, which started again with the fixed ones on 29.12.2026.
@@ -46,9 +64,10 @@ ARCHIVE = "before_fix"
 def describe(version: str) -> Model:
     """What a run is, from its config. The name has everything that sets it apart from
     other runs but the seed, e.g. ``xLSTM enc8 [s64ac] +openings``, so runs with the
-    same name are seeds of one model. 4 encoder blocks, 2 mixer layers with square
-    tokens, learning rate 1e-4 (CNN: 5e-5) and every option at its default are not
-    mentioned. CNNs from before the fix of the move output that differ only in how they are
+    same name are seeds of one model. 128 channels, 4 encoder blocks, 2 mixer layers with
+    square tokens, learning rate 1e-4 (CNN: 5e-5) and every option at its default are not
+    mentioned, nor is c_clip 0.3 with material. A run that continues another one says from which
+    step, since it is the seed of that run. CNNs from before the fix of the move output that differ only in how they are
     trained are a group of their own."""
     path = ROOT / "checkpoints" / version / "config.json"
     if not path.exists():
@@ -71,9 +90,11 @@ def describe(version: str) -> Model:
             name = arch.upper()
         group = f"{name} {token}"
         width = net["square_dim"] if token == "square" else net["mixer_dim"]
-        size = token[0]  # s, f or m
+        size = "avg" if token == "mean" else token[0]  # avg, s or f
         if token != "mean" or width != 128 or layers != 2:
             size += f"{width}" + (f"x{layers}" if layers != 2 else "")
+        if net.get("channels", 128) != 128:
+            name += f" ch{net['channels']}"
         if net.get("enc_blocks", 4) != 4:
             name += f" enc{net['enc_blocks']}"
         usual_lr = 1e-4
@@ -86,7 +107,7 @@ def describe(version: str) -> Model:
     settings = "".join(
         f" {label}{value:g}" for label, value, usual in (
             ("batch", cfg["train"].get("batch_trajectories", 32), 32),
-            ("c_clip", rnad.get("c_clip", 1.0), 1.0),
+            ("c_clip", rnad.get("c_clip", 1.0), 0.3 if rnad.get("material") else 1.0),
             ("neurd_clip", rnad.get("neurd_clip", 2.5), 2.5),
             ("value", rnad.get("value_coef", 1.0), 1.0),
         ) if value != usual)
@@ -95,7 +116,8 @@ def describe(version: str) -> Model:
     codes = "".join(letter for letter, on in (
         ("a", net.get("aligned_moves")), ("c", critic),
         ("p", critic and rnad.get("q_correction")),
-        ("o", net.get("own_view"))) if on)
+        ("o", net.get("own_view")),
+        ("m", rnad.get("material"))) if on)
     inside = size + codes
     if inside:
         name += f" [{inside}]"
@@ -107,12 +129,10 @@ def describe(version: str) -> Model:
         name += " +centred"
     if rnad.get("critic_truth"):
         name += " +true board"
-    if rnad.get("material"):
-        name += " +material"
     if cfg["train"].get("fow_opponent"):
         name += f" vs {cfg['train']['fow_opponent']}"
     if cfg["train"].get("fork_source"):
-        name += f" from {cfg['train']['fork_source'].split('@')[0]}"
+        name += f" from {int(cfg['train']['fork_source'].split('@')[1]) // 1000}k"
     fixed = bool(net.get("aligned_moves"))
     if not fixed and arch == "resnet" and (settings or rnad.get("neurd_center")):
         group += ", training settings"

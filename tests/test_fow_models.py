@@ -38,7 +38,7 @@ def name_of(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("change", [
     {"network__aligned_moves": True}, {"network__own_view": True},
-    {"network__enc_blocks": 8}, {"network__square_dim": 128}, {"network__token": "flatten",
+    {"network__enc_blocks": 8}, {"network__channels": 176}, {"network__square_dim": 128}, {"network__token": "flatten",
                                                                "network__mixer_dim": 256},
     {"rnad__lr": 2e-5}, {"rnad__eta": 0.2}, {"rnad__lr_schedule": "wsd", "rnad__lr_min": 1e-5},
     {"rnad__c_clip": 0.3}, {"rnad__neurd_clip": 5.0},
@@ -85,3 +85,21 @@ def test_the_width_of_the_memory_stands_behind_square_and_flatten(name_of):
 def test_every_letter_is_in_the_docs():
     docs = (Path(__file__).resolve().parents[1] / "docs" / "evaluation.md").read_text()
     assert [c for c in fow_models.CODES if f"| `{c}` |" not in docs] == []
+
+
+RECIPE = {"network__aligned_moves": True, "network__own_view": True, "rnad__q_critic": True,
+          "rnad__q_correction": 1.0, "rnad__c_clip": 0.3, "rnad__material": [0.1, 0.2, 0.2, 0.3, 0.4]}
+
+
+def test_the_final_recipe_has_the_name_the_notebooks_look_for(name_of):
+    assert name_of(**RECIPE).name == fow_models.FINAL == list(fow_models.STEPS)[-1]
+    assert name_of(**RECIPE, network__channels=88, network__square_dim=44).name in fow_models.SIZES
+    assert name_of(**RECIPE, network__channels=176, network__square_dim=88).name in fow_models.SIZES
+    # only c_clip 0.3 belongs to material
+    assert "c_clip1" in name_of(**RECIPE | {"rnad__c_clip": 1.0}).name
+
+
+def test_seeds_continued_from_the_same_step_are_one_model(name_of):
+    names = {name_of(train__fork_source=f"{run}@150000", rnad__eta=0.2).name
+             for run in ("v0.139.0", "v0.141.0")}
+    assert names == {"xLSTM η0.2 [s64] from 150k"}
