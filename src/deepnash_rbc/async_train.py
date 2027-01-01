@@ -94,12 +94,16 @@ def load_resume(
         print("[resume] checkpoint has no pi_reg; seeding it from the resumed net")
     learner.reg_net.eval()
     if learner.critic is not None:
-        if "critic" in ck:
-            learner.critic.load_state_dict(ck["critic"])
+        saved = ck.get("critic")
+        shapes = {k: v.shape for k, v in learner.critic.state_dict().items()}
+        if saved is not None and shapes == {k: v.shape for k, v in saved.items()}:
+            learner.critic.load_state_dict(saved)
             learner.critic_opt.load_state_dict(ck["critic_opt"])
         else:
             learner.start_critic()
-            print("[resume] checkpoint has no critic; starting it from the resumed net")
+            print("[resume] checkpoint has no critic "
+                  + ("" if saved is None else "of this shape (rnad.critic_truth changed?)")
+                  + "; starting it from the resumed net")
     learner.iteration = int(
         ck.get("iteration", step // max(1, learner.cfg.rnad.iteration_steps))
     )
@@ -163,7 +167,7 @@ def _batched_actor_loop(net, device, cfg: Config, traj_q, stop_event, pause_even
         # together. Those that finish would wait anyway (see deliver), and the others would
         # go on in ever smaller batches, which take the learner's GPU far more time.
         if traj_q.full():
-            while traj_q.qsize() > cfg.train.traj_queue_size // 2 and not should_stop():
+            while _still_full(traj_q, cfg.train.traj_queue_size) and not should_stop():
                 time.sleep(0.01)
         bus.load_into(net)
 
@@ -186,6 +190,14 @@ def _batched_actor_loop(net, device, cfg: Config, traj_q, stop_event, pause_even
         batcher.stop()
 
 
+def _still_full(traj_q, size: int) -> bool:
+    """Whether more than half of a queue that was full is left."""
+    try:
+        return traj_q.qsize() > size // 2
+    except NotImplementedError:  # macOS cannot count
+        return traj_q.full()
+
+
 # -- receiving games (learner-side thread) -------------------------------------
 class GameInbox:
     """Takes the games off the actors' queue all the time, on a thread of its own.
@@ -194,11 +206,11 @@ class GameInbox:
     after the last has been read. A learner that looks into the queue once per step finds a
     few games however many are waiting, so with many or fast actors these would spend most of
     their time waiting for room. At most ``limit`` games wait here; then the queue fills up
-    and the actors wait."""
+    and the actors wait. Like for the queue itself, 0 or less means no limit."""
 
     def __init__(self, traj_q, limit: int):
         self._queue = traj_q
-        self._limit = limit
+        self._limit = limit if limit > 0 else float("inf")
         self._games: deque = deque()
         self._error: Optional[BaseException] = None
         self._stop = threading.Event()

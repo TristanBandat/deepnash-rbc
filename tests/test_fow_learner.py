@@ -228,10 +228,11 @@ def test_fixed_opponent_is_checked():
         config_from_args(["--set", "train.fow_opponent=attacker"])
 
 
-@pytest.mark.parametrize("field, value", [("fow_opening_share", 1.5), ("fow_opening_moves", 0)])
+@pytest.mark.parametrize("field, value", [("fow_opening_share", 1.5), ("fow_opening_moves", 0),
+                                          ("fow_opening_moves", 101)])
 def test_opening_settings_are_checked(field, value):
     cfg = tiny()
-    cfg.train.fow_opening_share = 0.5
+    cfg.train.fow_opening_share, cfg.train.fow_max_turns = 0.5, 300
     setattr(cfg.train, field, value)
     with pytest.raises(ValueError, match=field):
         apply_variant(cfg)

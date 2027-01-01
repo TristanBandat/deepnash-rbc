@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch.multiprocessing as mp
 
-from deepnash_rbc.async_train import GameInbox, deliver
+from deepnash_rbc.async_train import GameInbox, _still_full, deliver
 
 
 def _wait(condition, seconds=10.0):
@@ -78,3 +78,29 @@ def test_self_play_waits_while_the_queue_is_full():
     deliver(q, 5, stop.is_set)  # returns at once when training stops
     actor.join(timeout=5)
     assert [q.get(timeout=5) for _ in range(2)] == [3, 4] and q.empty()
+
+
+def test_a_queue_without_limit_is_read():
+    q = mp.get_context("spawn").Queue(maxsize=0)
+    inbox = GameInbox(q, limit=0)
+    for i in range(5):
+        q.put(i)
+    _wait(lambda: len(inbox) == 5)
+    assert inbox.take(64) == list(range(5))
+    inbox.stop()
+
+
+def test_waiting_works_where_queues_cannot_be_counted():
+    class MacQueue:
+        full_now = True
+
+        def qsize(self):
+            raise NotImplementedError
+
+        def full(self):
+            return self.full_now
+
+    q = MacQueue()
+    assert _still_full(q, 8)
+    q.full_now = False
+    assert not _still_full(q, 8)

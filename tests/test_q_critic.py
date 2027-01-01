@@ -228,3 +228,19 @@ def test_the_additions_need_a_critic_and_fog_of_war():
         tiny("resnet", critic_truth=True)
     with pytest.raises(ValueError):
         tiny("lstm", variant="rbc", material=WEIGHTS)
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_switching_the_true_board_restarts_the_critic(before, tmp_path, capsys):
+    from deepnash_rbc.async_train import load_resume
+
+    a, b = (RNaDLearner(c, make_net(c.encoding, c.network), CPU)
+            for c in (tiny("lstm", critic_truth=x) for x in (before, not before)))
+    torch.save({"net": a.net.state_dict(), "opt": a.opt.state_dict(), "step": 1,
+                "critic": a.critic.state_dict(), "critic_opt": a.critic_opt.state_dict()},
+               tmp_path / "a.pt")
+    assert load_resume(str(tmp_path / "a.pt"), b, CPU)[0] == 1
+    assert "critic_truth" in capsys.readouterr().out
+    planes = a.net.stem[0].weight.shape[1]
+    assert torch.equal(b.critic.stem[0].weight[:, -planes:], a.net.stem[0].weight)
+    assert not b.critic.move_conv.weight.any()
