@@ -1,0 +1,34 @@
+{
+  "_comment": "What did the move-score bug cost in RBC? Up to v0.132 nearly every move's score was read from the wrong square. This is the recipe of v0.14.0, the highest rated RBC run, with network.aligned_moves and nothing else. Controls with the same settings but the bug, at the same steps: v0.52.0 and v0.34.0 (seed 0), v0.53.0 and v0.35.0 (seed 1). Those runs got about 5 new games per learner step from self-play on the CPU. On the GPU it would deliver far more, so drain_per_cycle 5 keeps that equal. Judge by direct games at 40k and 80k.",
+  "defaults": {
+    "encoding.variant": "rbc",
+    "encoding.history": 16,
+    "network.arch": "resnet",
+    "network.channels": 128,
+    "network.blocks": 6,
+    "network.aligned_moves": true,
+    "rnad.lr": 5e-05,
+    "rnad.eta": 0.5,
+    "train.total_iters": 80000,
+    "train.checkpoint_every": 10000,
+    "train.progress": false,
+    "train.async_actors": 7,
+    "train.actor_games": 128,
+    "train.actor_device": "cuda",
+    "train.drain_per_cycle": 5
+  },
+  "runs": [
+    {
+      "name": "rbc-resnet-aligned-s0",
+      "overrides": {
+        "train.seed": 0
+      }
+    },
+    {
+      "name": "rbc-resnet-aligned-s1",
+      "overrides": {
+        "train.seed": 1
+      }
+    }
+  ]
+}
