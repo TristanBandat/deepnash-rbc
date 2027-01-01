@@ -1,0 +1,18 @@
+{
+  "_comment": "Second seed of sweep_fow_material_late_eta.json: v0.154.0 (seed 1) is trained on from 150k to 200k with rnad.eta 0.2 instead of 0.5 and no other change. The first seed, v0.154.1 from v0.153.0, scored 61.4 [58.5, 64.4] of 100 against v0.153.0@200k. Control: v0.154.0@200k. Judge by direct games from the held-out openings. The change is confirmed if this run also scores at least 55 against its control. Short test, so no rating games.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq64-acpo-cclip03-material-late-eta02-s1",
+      "from": "v0.154.0@150000",
+      "bump": "patch",
+      "overrides": {
+        "train.total_iters": 200000,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.eta": 0.2
+      }
+    }
+  ]
+}
