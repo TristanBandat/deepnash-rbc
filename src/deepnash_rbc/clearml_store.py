@@ -53,19 +53,18 @@ def _version_of(tags) -> Optional[str]:
 
 def training_tasks(variant: Optional[str] = None) -> list[dict]:
     """Every training task carrying a version tag, newest first:
-    ``{"id", "version", "variant", "status"}``."""
+    ``{"id", "version", "variant", "status"}``. A variant without runs has none, but an
+    error of the server is raised: with runs missing here, a new run could take the
+    version of an old one."""
     clearml = _clearml()
     variants = [variant] if variant else list(VARIANTS)
     out = []
     for v in variants:
         project = f"{tracking.base_project()}/{v}"
-        try:
-            rows = clearml.Task.query_tasks(
-                project_name=project,
-                task_filter={"type": ["training"], "order_by": ["-last_update"]},
-                additional_return_fields=["tags", "status", "project"])
-        except Exception:  # project does not exist yet
-            continue
+        rows = clearml.Task.query_tasks(  # [] if the project does not exist yet
+            project_name=project,
+            task_filter={"type": ["training"], "order_by": ["-last_update"]},
+            additional_return_fields=["tags", "status", "project"])
         for row in rows:
             version = _version_of(row.get("tags"))
             if version:

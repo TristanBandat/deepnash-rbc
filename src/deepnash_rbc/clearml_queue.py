@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from . import tracking
+from .tracking import truthy  # noqa: F401 -- also for the scripts
 
 ROOT = Path(__file__).resolve().parents[2]
 # what a queued script may change; anything else uncommitted is irrelevant to it
@@ -95,7 +96,7 @@ def https_url(repo: str) -> str:
     """``git@host:owner/repo.git`` (or ``ssh://git@host/...``) as an HTTPS
     URL. The repository is public, so an agent without an SSH key for GitHub
     can still clone it; set ``DEEPNASH_CLEARML_KEEP_SSH=1`` to keep SSH."""
-    if os.environ.get("DEEPNASH_CLEARML_KEEP_SSH", "").strip() in {"1", "true"}:
+    if truthy(os.environ.get("DEEPNASH_CLEARML_KEEP_SSH")):
         return repo
     m = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+)$", repo)
     return f"https://{m.group(1)}/{m.group(2)}" if m else repo
@@ -112,22 +113,41 @@ def _diff(base: str) -> str:
                           text=True, capture_output=True).stdout
 
 
+def _remote_branches(remote: str, *only: str) -> list[str]:
+    names = _git("for-each-ref", "--format=%(refname:strip=3)", *only,
+                 f"refs/remotes/{remote}").split()
+    return [name for name in names if name != "HEAD"]
+
+
 def git_source(allow_dirty: bool = False) -> dict:
     """Repository URL, branch and commit of this checkout, for a task the agent
     can reproduce. With ``allow_dirty``, everything the remote does not have, commits
-    and uncommitted changes, goes along as a diff on top of the newest commit it has."""
+    and uncommitted changes, goes along as a diff on top of the newest commit it has.
+    The branch is one that the remote has, since the agent clones it: another than the
+    local one if that was never pushed."""
     commit = _git("rev-parse", "HEAD")
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
-    remote = _git("config", f"branch.{branch}.remote") if branch != "HEAD" else ""
-    repo = https_url(_git("remote", "get-url", remote or "origin"))
-    if not _git("branch", "-r", "--contains", commit):
+    remote = _git("config", "--default", "origin", "--get", f"branch.{branch}.remote")
+    if remote == ".":  # follows another local branch
+        remote = "origin"
+    repo = https_url(_git("remote", "get-url", remote))
+    pushed = _remote_branches(remote, f"--contains={commit}")
+    if not pushed:
         if allow_dirty:
-            commit = _git("merge-base", "HEAD", f"{remote or 'origin'}/{branch}")
-            return {"repository": repo, "branch": branch, "commit": commit,
-                    "diff": _diff(commit)}
+            bases = []
+            for name in _remote_branches(remote):
+                base = _git("merge-base", "HEAD", f"{remote}/{name}")
+                ahead = int(_git("rev-list", "--count", f"{base}..HEAD"))
+                bases.append((ahead, name != branch, name, base))
+            if bases:
+                _, _, name, base = min(bases)
+                return {"repository": repo, "branch": name, "commit": base,
+                        "diff": _diff(base)}
         raise SystemExit(
             f"commit {commit[:8]} is not on any remote branch, so the agent cannot "
-            f"clone it: push it first (git push {remote or 'origin'} {branch})")
+            f"clone it: push it first (git push {remote} {branch})")
+    if branch not in pushed:
+        branch = pushed[0]
     diff = _diff("HEAD")
     if diff and not allow_dirty:
         raise SystemExit(
@@ -190,7 +210,3 @@ def str_params(section: dict) -> dict:
         else:
             out[key] = str(value)
     return out
-
-
-def truthy(value) -> bool:
-    return str(value).strip().lower() in {"1", "true", "yes", "on"}

@@ -59,8 +59,13 @@ VERSION_TAG = "version:"  # every training task carries version:<X.Y.Z>
 _SKIP_KEYS = {"step", "iter", "type", "wall_s"}
 
 
+def truthy(value) -> bool:
+    """Whether a setting given as text (or None) is switched on."""
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _truthy(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+    return truthy(os.environ.get(name))
 
 
 def enabled() -> bool:
@@ -397,7 +402,8 @@ def start_training(cfg: "Config", version: Optional[str] = None,
     continue_id = read_task_id(vdir) if cfg.train.resume and current is None else None
     if kind is None:
         kind = ("fork" if cfg.train.fork_source
-                else "resume" if continue_id else "fresh")
+                else "resume" if continue_id or (current is not None and cfg.train.resume)
+                else "fresh")
     name = f"v{version}"
     if os.environ.get(ENV_NAME):
         name += f" {os.environ[ENV_NAME]}"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 
@@ -247,3 +248,102 @@ def test_queued_fresh_run_carries_its_full_config(monkeypatch):
     assert cfg["train"]["total_iters"] == Config().train.total_iters
     fork = C.Run(name="y", bump="patch", overrides={}, fork_from="v0.77.0@80000")
     assert clearml_run.fresh_config(fork) is None
+
+
+def _repo(tmp_path, monkeypatch):
+    """A clone with the branch ``dev`` on its remote. Returns git in it."""
+    from deepnash_rbc import clearml_queue as Q
+
+    def git(*args, cwd=tmp_path / "here"):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+
+    git("init", "-q", "--bare", "-b", "dev", str(tmp_path / "there"), cwd=tmp_path)
+    git("clone", "-q", str(tmp_path / "there"), str(tmp_path / "here"), cwd=tmp_path)
+    git("checkout", "-q", "-B", "dev")
+    (tmp_path / "here/src").mkdir()
+    (tmp_path / "here/src/a.py").write_text("a = 1\n")
+    git("add", "src")
+    git("commit", "-qm", "one")
+    git("push", "-q", "-u", "origin", "dev")
+    monkeypatch.setattr(Q, "ROOT", tmp_path / "here")
+    monkeypatch.setattr(Q, "_CODE", ["src"])
+    return git
+
+
+def test_a_branch_that_was_never_pushed_can_be_queued(tmp_path, monkeypatch):
+    from deepnash_rbc import clearml_queue as Q
+
+    git = _repo(tmp_path, monkeypatch)
+    pushed = git("rev-parse", "HEAD")
+    git("checkout", "-q", "-b", "exp", "--no-track")
+    # its commit is on the remote, but only dev can be cloned
+    source = Q.git_source()
+    assert (source["branch"], source["commit"], source["diff"]) == ("dev", pushed, "")
+    (tmp_path / "here/src/a.py").write_text("a = 2\n")
+    git("commit", "-qam", "two")
+    with pytest.raises(SystemExit, match="push it first"):
+        Q.git_source()
+    source = Q.git_source(allow_dirty=True)
+    assert (source["branch"], source["commit"]) == ("dev", pushed)
+    assert "+a = 2" in source["diff"]
+    # pushed without -u: now it is on the remote under its own name
+    git("push", "-q", "origin", "exp")
+    source = Q.git_source()
+    assert (source["branch"], source["commit"]) == ("exp", git("rev-parse", "HEAD"))
+
+
+def test_an_error_of_the_server_is_not_taken_for_no_runs(monkeypatch):
+    from deepnash_rbc import clearml_store as store
+
+    def query_tasks(project_name, **_):
+        if project_name.endswith("fow"):
+            raise ConnectionError("server away")
+        return []
+
+    monkeypatch.setattr(store, "_clearml", lambda: type("M", (), {
+        "Task": type("T", (), {"query_tasks": staticmethod(query_tasks)})}))
+    with pytest.raises(ConnectionError):
+        store.next_free_version("minor")
+    assert store.training_tasks("rbc") == []
+
+
+@pytest.mark.parametrize("resume, fork, kind", [
+    (None, None, "fresh"), ("a.pt", None, "resumed"), ("a.pt", "v0.1.0@5", "fork")])
+def test_a_queued_run_is_tagged_by_how_it_starts(tmp_path, monkeypatch, resume, fork, kind):
+    from deepnash_rbc.config import Config
+
+    tags: list = []
+
+    class Task:
+        id, output_uri = "t1", None
+
+        def add_tags(self, new):
+            tags.extend(new)
+
+        def set_user_properties(self, **_):
+            pass
+
+        def get_logger(self):
+            return _FakeLogger()
+
+    monkeypatch.setenv(tracking.ENV_ON, "1")
+    monkeypatch.setattr(tracking, "_fork_parent", lambda cfg: None)
+    monkeypatch.setattr(tracking, "_clearml", lambda: type("M", (), {
+        "Task": type("T", (), {"current_task": staticmethod(Task)})}))
+    cfg = Config()
+    cfg.train.checkpoint_dir = str(tmp_path)
+    cfg.train.resume, cfg.train.fork_source = resume, fork
+    tracking.start_training(cfg, version="9.9.9")
+    assert {"fresh", "resumed", "fork"} & set(tags) == {kind}
+
+
+@pytest.mark.parametrize("value, on", [("yes", True), (" On ", True), ("1", True),
+                                       ("0", False), ("", False), (None, False)])
+def test_switches_are_read_the_same_everywhere(monkeypatch, value, on):
+    from deepnash_rbc import clearml_queue as Q
+
+    assert Q.truthy is tracking.truthy and Q.truthy(value) is on
+    if value is not None:
+        monkeypatch.setenv("DEEPNASH_CLEARML_KEEP_SSH", value)
+        assert Q.https_url("git@github.com:a/b.git").startswith("git@") is on
