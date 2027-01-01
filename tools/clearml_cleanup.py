@@ -7,6 +7,12 @@ The ladder ratings decide (deepnash_rbc/analysis/checkpoint_bands.py). The dry r
 checkpoint with the reason, and draws all runs into one picture. Local copies are never
 touched, and games already played stay in the results. A deleted checkpoint cannot be restored.
 
+Every checkpoint is judged once. Ratings move with every new game, so judging the kept ones again
+would delete a few more of them each time. ``--delete`` therefore notes the last judged step at
+the run (tag ``cleaned:<step>``), and all checkpoints up to there stay. If the run is trained
+further, only the new ones are judged. Runs cleaned before there was a tag are recognised by
+rated checkpoints that are gone from the server. ``--again v0.139.0`` judges a run from scratch.
+
 Left alone: runs that train or are queued to continue, runs without ladder games, and everything
 while rating games are queued or running. Unrated checkpoints of a rated run stay, except broken
 ones (invalid numbers).
@@ -35,6 +41,7 @@ from deepnash_rbc.analysis.checkpoint_bands import Checkpoint, Limits, judge_run
 KEEP = ("v0.139.0_200000",  # in the Chipzen bot
         "v0.153.0_150000", "v0.154.0_150000")  # start of the runs with a late eta of 0.2
 ACTIVE = ["queued", "in_progress"]
+PLAYER = re.compile(r"(v\d+(?:\.\d+)+)_(\d+)")
 
 
 def active(client, variant: str) -> tuple[set[str], list[str]]:
@@ -48,6 +55,18 @@ def active(client, variant: str) -> tuple[set[str], list[str]]:
     for p in client.projects.get_all(name=f"^{re.escape(base)}/", only_fields=["id", "name"]):
         jobs += [r.name for r in fetch(client, p.name, status=ACTIVE)]
     return runs, jobs
+
+
+def settled_steps(rows: list[dict], there: set[str], marks: dict[str, int]) -> dict[str, int]:
+    """``{"v0.139.0": 200000}``: the step up to which the checkpoints of a run were judged before.
+    ``there`` are the checkpoints on the server, ``marks`` the steps noted at the runs."""
+    rated: dict[str, set[int]] = {}
+    for name in {r[side] for r in rows for side in ("white", "black")}:
+        if m := PLAYER.fullmatch(name):
+            rated.setdefault(m[1], set()).add(int(m[2]))
+    before = {run: max(steps) for run, steps in rated.items()
+              if any(f"{run}_{s}" not in there for s in steps)}
+    return before | marks
 
 
 def broken(model) -> bool:
@@ -136,6 +155,8 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="only show, which is the default")
     ap.add_argument("--run", nargs="*", help="only these runs, such as v0.139.0")
     ap.add_argument("--keep", nargs="*", default=[], help="also keep these, such as v0.139.0_40000")
+    ap.add_argument("--again", nargs="+", default=[], metavar="RUN",
+                    help="judge these from scratch, although they were cleaned before")
     ap.add_argument("--width", type=float, default=Limits.width, help="Elo within one band")
     ap.add_argument("--near", type=float, default=Limits.near,
                     help="Elo behind the best that still count as close")
@@ -156,16 +177,26 @@ def main() -> None:
     shared = store.latest_ladder_results(args.variant, Path(T.DEFAULT_OUT[args.variant]).name)
     if shared is None:
         sys.exit("no ladder results on the server")
-    runs = judge_runs(T.read_rows(Path(shared)), limits, set(field), (*KEEP, *args.keep))
-    if args.run:
-        runs = {r: c for r, c in runs.items() if r in args.run}
+    rows = T.read_rows(Path(shared))
+    marks = {f"v{v}": step for v, step in store.cleaned_steps(args.variant).items()}
+    settled = {run: step for run, step in settled_steps(rows, set(field), marks).items()
+               if run not in args.again}
+    old = {name for name, (v, step, _) in field.items() if step <= settled.get(f"v{v}", -1)}
+    runs = judge_runs(rows, limits, set(field), (*KEEP, *args.keep, *old))
+    if args.run or args.again:
+        runs = {r: c for r, c in runs.items() if r in {*(args.run or ()), *args.again}}
+    done = [r for r, cs in runs.items() if all(f"{r}_{c.step}" in old for c in cs)]
+    runs = {r: c for r, c in runs.items() if r not in done}
     busy, jobs = active(APIClient(), args.variant)
+    if done:
+        print(f"cleaned before, nothing new: {', '.join(done)}")
 
     rated = {f"{run}_{c.step}" for run, cs in runs.items() for c in cs}
     lost: dict[str, list[int]] = {}
     for name, (version, step, model) in field.items():
         run = f"v{version}"
-        if run in runs and run not in busy and name not in rated and broken(model):
+        if (run in runs and run not in busy and name not in rated and name not in old
+                and broken(model)):
             lost.setdefault(run, []).append(step)
 
     drop: dict[str, set[int]] = {}
@@ -174,6 +205,8 @@ def main() -> None:
         print("     step  rating  +-  estimate  close  band")
         best = max(c.estimate for c in cs)
         for c in cs:
+            if f"{run}_{c.step}" in old:
+                c.reason = "kept before"
             print(f"  {c.step:7d}  {c.rating - best:6.0f} {c.margin:3.0f}  {c.estimate - best:8.0f}"
                   f"  {100 * c.chance:4.0f}%  {c.band:4d}  {'keep  ' if c.keep else 'DELETE'} {c.reason}")
         for s in lost.get(run, []):
@@ -184,9 +217,10 @@ def main() -> None:
     here = sum(f"v{v}" in runs for v, _, _ in field.values())
     title = f"{'Delete' if args.delete else 'Dry run: would delete'} {total} of {here} checkpoints"
     print(f"\n{title}")
-    plot(runs, busy & set(runs), lost, limits, title, args.png)
-    print(f"picture: {args.png}")
-    if not args.delete and not args.no_open and shutil.which("xdg-open"):
+    if runs:
+        plot(runs, busy & set(runs), lost, limits, title, args.png)
+        print(f"picture: {args.png}")
+    if runs and not args.delete and not args.no_open and shutil.which("xdg-open"):
         subprocess.Popen(["xdg-open", str(args.png)], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if jobs:
@@ -195,11 +229,20 @@ def main() -> None:
         return
     if jobs:
         sys.exit("nothing deleted: wait for the rating jobs, they may need these files")
+    tasks = store.training_tasks(args.variant)
+    for run in done:  # cleaned before there was a tag
+        if run not in busy and run not in marks:
+            store.mark_cleaned(run[1:], settled[run], tasks)
     for run, steps in drop.items():
+        n = 0
         if steps:
             there = {s for v, s, _ in field.values() if f"v{v}" == run}
             n = store.remove_models(run[1:], there - steps)
             print(f"{run}: deleted {n} of {len(steps)}")
+        if n == len(steps):
+            store.mark_cleaned(run[1:], runs[run][-1].step, tasks)
+        else:
+            print(f"{run}: not finished, go on with --again {run}")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from .checkpoints import _version_key, next_free_version as _next_free
 from .config import VARIANTS
 
 ENV_RUN_DIR = "DEEPNASH_RUN_DIR"
+CLEANED_TAG = "cleaned:"  # cleaned:<step>, the checkpoints up to there are sorted out
 _STEP_RE = re.compile(r"_v(\d+\.\d+\.\d+)_(\d+)\.pt$")
 
 
@@ -258,6 +259,29 @@ def field(variant: str) -> dict[str, tuple[str, int, object]]:
         found = list(pool.map(lambda v: version_models(v, tasks), versions))
     return {f"v{version}_{step}": (version, step, model)
             for version, models in zip(versions, found) for step, model in models.items()}
+
+
+def cleaned_steps(variant: str) -> dict[str, int]:
+    """version -> the step up to which tools/clearml_cleanup.py has sorted its checkpoints out."""
+    rows = _clearml().Task.query_tasks(
+        project_name=f"{tracking.base_project()}/{variant}",
+        task_filter={"type": ["training"]}, additional_return_fields=["tags"])
+    out: dict[str, int] = {}
+    for row in rows:
+        version = _version_of(row.get("tags"))
+        for tag in row.get("tags") or ():
+            if version and tag.startswith(CLEANED_TAG):
+                out[version] = max(out.get(version, 0), int(tag[len(CLEANED_TAG):]))
+    return out
+
+
+def mark_cleaned(version: str, step: int, tasks: Optional[list[dict]] = None) -> None:
+    """Note on the newest task of ``version`` that its checkpoints up to ``step`` are sorted
+    out. An error is raised: without the mark they would be judged again."""
+    tag, tid = f"{CLEANED_TAG}{step}", version_tasks(version, tasks)[0]["id"]
+    _clearml().Task.get_task(task_id=tid).add_tags([tag])
+    if tag not in _clearml().Task.get_task(task_id=tid).get_tags():
+        raise RuntimeError(f"v{version}: the server did not take the tag {tag}")
 
 
 def remove_models(version: str, keep_steps: set[int]) -> int:

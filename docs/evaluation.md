@@ -61,6 +61,11 @@ uv run --extra clearml --group notebooks python tools/clearml_cleanup.py --delet
 The dry run lists every checkpoint with the reason and draws all runs into
 `runs/cleanup/checkpoints.png`, which it opens. Runs in use are left alone, and local copies are never deleted.
 
+Every checkpoint is judged only once. Ratings move with each new game, so judging the kept
+ones again would delete a few more every time. `--delete` tags the run with the last judged
+step (`cleaned:<step>`). After that, only checkpoints from further training are judged.
+`--again v0.139.0` judges a run from scratch.
+
 ## Second leaderboard
 
 The tournament plays a new run against a few opponents, always from the normal start,
