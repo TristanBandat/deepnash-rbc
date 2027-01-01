@@ -36,10 +36,12 @@ import tournament as T  # noqa: E402
 
 from deepnash_rbc import clearml_store as store  # noqa: E402
 from deepnash_rbc import tracking  # noqa: E402
+from deepnash_rbc.analysis.leaderboard import RBC_PANEL  # noqa: E402
 from deepnash_rbc.analysis.checkpoint_bands import Checkpoint, Limits, judge_runs  # noqa: E402
 
 KEEP = ("v0.139.0_200000",  # in the Chipzen bot
-        "v0.153.0_150000", "v0.154.0_150000")  # start of the runs with a late eta of 0.2
+        "v0.153.0_150000", "v0.154.0_150000",  # start of the runs with a late eta of 0.2
+        *RBC_PANEL)  # the old runs every new RBC run plays
 ACTIVE = ["queued", "in_progress"]
 PLAYER = re.compile(r"(v\d+(?:\.\d+)+)_(\d+)")
 
@@ -174,7 +176,7 @@ def main() -> None:
 
     limits = Limits(args.width, args.near, args.chance, args.top)
     field = store.field(args.variant)
-    shared = store.latest_ladder_results(args.variant, Path(T.DEFAULT_OUT[args.variant]).name)
+    shared = store.latest_ladder_results(args.variant, store.LADDER_FILES[args.variant])
     if shared is None:
         sys.exit("no ladder results on the server")
     rows = T.read_rows(Path(shared))

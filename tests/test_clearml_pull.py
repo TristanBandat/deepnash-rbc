@@ -14,6 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import clearml_pull as P  # noqa: E402
 
 
+GAMES, SUMMARY = "leaderboard_fow.jsonl", "leaderboard_fow_summary.json"
+
+
 @pytest.mark.parametrize("local, dry_run, ok, after", [
     ("a\n", False, True, "a\nb\n"),       # the server has more games
     (None, False, True, "a\nb\n"),        # no local file yet
@@ -86,15 +89,15 @@ def test_leaderboard_summary_follows_its_games(tmp_path, monkeypatch, local, ok,
     server, results = tmp_path / "server", tmp_path / "results"
     for folder, games, text in ((server, "a\nb\n", "new"), (results, local, "old")):
         folder.mkdir()
-        (folder / P.LEADERBOARD).write_text(games)
-        (folder / P.SUMMARY).write_text(text)
+        (folder / GAMES).write_text(games)
+        (folder / SUMMARY).write_text(text)
     monkeypatch.setattr(P.store, "latest_leaderboard_file", lambda _, name, have: server / name)
     assert P.pull_leaderboard(results, dry_run=False) is ok
-    assert (results / P.SUMMARY).read_text() == summary
+    assert (results / SUMMARY).read_text() == summary
 
 
 def test_unchanged_files_are_not_downloaded(tmp_path, monkeypatch):
-    server, results = tmp_path / "server.jsonl", tmp_path / P.LEADERBOARD
+    server, results = tmp_path / "server.jsonl", tmp_path / GAMES
     downloads = []
 
     def download(**_):
@@ -107,7 +110,7 @@ def test_unchanged_files_are_not_downloaded(tmp_path, monkeypatch):
                               get_local_copy=download)
         monkeypatch.setattr(P.store, "_clearml", lambda: SimpleNamespace(Task=SimpleNamespace(
             query_tasks=lambda **_: ["t"],
-            get_task=lambda task_id: SimpleNamespace(artifacts={P.LEADERBOARD: art}))))
+            get_task=lambda task_id: SimpleNamespace(artifacts={GAMES: art}))))
         assert P.pull_leaderboard(tmp_path, dry_run=False)
         assert results.read_text() == games
         return len(downloads)
@@ -118,7 +121,7 @@ def test_unchanged_files_are_not_downloaded(tmp_path, monkeypatch):
 
 
 def test_games_survive_the_compressed_upload(tmp_path, monkeypatch):
-    out, uploaded, downloads = tmp_path / P.LEADERBOARD, {}, []
+    out, uploaded, downloads = tmp_path / GAMES, {}, []
 
     def upload_artifact(name, artifact_object, wait_on_upload, metadata):
         path = tmp_path / "server.jsonl.gz"
@@ -128,11 +131,11 @@ def test_games_survive_the_compressed_upload(tmp_path, monkeypatch):
             get_local_copy=lambda **_: downloads.append(1) or str(path))
 
     out.write_text('{"a": 1}\n' * 1000)
-    P.store.upload_games(SimpleNamespace(upload_artifact=upload_artifact), P.LEADERBOARD, out)
+    P.store.upload_games(SimpleNamespace(upload_artifact=upload_artifact), GAMES, out)
     monkeypatch.setattr(P.store, "_clearml", lambda: SimpleNamespace(Task=SimpleNamespace(
         query_tasks=lambda **_: ["t"], get_task=lambda task_id: SimpleNamespace(artifacts=uploaded))))
-    assert P.store.latest_leaderboard_file("fow", P.LEADERBOARD, out) == out
+    assert P.store.latest_leaderboard_file("fow", GAMES, out) == out
     assert not downloads  # known by the checksum of the uncompressed file
-    got = P.store.latest_leaderboard_file("fow", P.LEADERBOARD)
+    got = P.store.latest_leaderboard_file("fow", GAMES)
     assert got.read_bytes() == out.read_bytes() and downloads
     assert (tmp_path / "server.jsonl.gz").stat().st_size < out.stat().st_size / 10

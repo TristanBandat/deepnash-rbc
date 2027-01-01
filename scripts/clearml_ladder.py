@@ -6,7 +6,7 @@
     uv run --extra clearml python scripts/clearml_ladder.py --variant fow --model v0.77.0 --per-run 2 --queue cpu
 
 The task's ``ladder/*`` parameters mirror tools/tournament.py (variant, model,
-vs_top, per_run, baselines, pair_games, workers, threshold, greedy, seconds) plus
+vs_top, per_run, baselines, pair_games, openings, workers, threshold, greedy, seconds) plus
 ``keep_top``: after the games, all but the best ``keep_top`` checkpoints of the
 ``model`` runs are deleted from the server (gauntlets queued by
 scripts/clearml_run.py set it from the manifest's tournament section).
@@ -15,14 +15,18 @@ Under the agent the script reads those parameters, then:
 
 1. downloads the results JSONL of the newest completed ladder task of the
    variant (the ladder's shared state; none yet = an empty ladder),
-2. enters every checkpoint of the variant on the server, and downloads only
-   those that have games scheduled,
+2. enters every checkpoint of the variant on the server (RBC: only a fixed panel of old
+   runs, what is on the ladder already and the new run), and downloads only those that
+   have games scheduled,
 3. plays (with per_run in two rounds: 2 games per pairing for every new checkpoint, the rest
    only for those worth keeping, see analysis/checkpoint_bands.py), reports the leaderboard, uploads the updated JSONL as its own
    artifact (the next ladder task starts from it), sends each checkpoint's Elo
    to its training run, and prunes,
-4. for Fog of War, queues the second leaderboard (scripts/clearml_leaderboard.py)
+4. queues the second leaderboard of the game (scripts/clearml_leaderboard.py)
    on its own queue (``queue``), which adds the new run to it.
+
+RBC gauntlets start from held-out openings: from the normal start the models repeat
+nearly the same game, so more games would say nothing new.
 
 To seed the shared state from an existing local file, run once:
 
@@ -48,6 +52,7 @@ import tournament as T  # noqa: E402
 from deepnash_rbc import clearml_queue as Q  # noqa: E402
 from deepnash_rbc import clearml_store as store  # noqa: E402
 from deepnash_rbc import tracking  # noqa: E402
+from deepnash_rbc.analysis import leaderboard as L  # noqa: E402
 from deepnash_rbc.analysis.checkpoint_bands import judge_runs  # noqa: E402
 
 SCRIPT = "scripts/clearml_ladder.py"
@@ -58,15 +63,15 @@ FIRST_ROUND = 2  # games per pairing with --per-run, before the weak checkpoints
 
 def ladder_params(variant: str, models: list[str], vs_top, baselines, pair_games: int,
                   workers: int, threshold: float, greedy: bool, seconds: float,
-                  keep_top: int, queue: str, per_run=None) -> dict:
+                  keep_top: int, queue: str, per_run=None, openings: bool = False) -> dict:
     return {"ladder": Q.str_params({
         "variant": variant,
         "model": ",".join(m if m.startswith("v") else f"v{m}" for m in models),
         "vs_top": "" if vs_top is None else vs_top,
         "per_run": "" if per_run is None else per_run,
         "baselines": ",".join(baselines or T.DEFAULT_BASELINES[variant]),
-        "pair_games": pair_games, "workers": workers, "threshold": threshold,
-        "greedy": greedy, "seconds": seconds, "keep_top": keep_top,
+        "pair_games": pair_games, "openings": openings, "workers": workers,
+        "threshold": threshold, "greedy": greedy, "seconds": seconds, "keep_top": keep_top,
         "queue": queue,
     })}
 
@@ -75,14 +80,15 @@ def enqueue_gauntlet(version: str, variant: str, tcfg: dict, queue: str,
                      source: dict, parent: str | None = None) -> str:
     """The gauntlet train_campaign.py plays after a run, as a queued task: the
     run's checkpoints vs the baselines and the top ``incumbents`` (default 5),
-    then pruned to ``keep_top``. In Fog of War they play the best two checkpoints
-    of every other run instead (``per_run``), so that all runs meet."""
-    per_run = tcfg.get("per_run", 2 if variant == "fow" else None)
+    then pruned to ``keep_top``. Unless ``per_run`` is null, they play the best two
+    checkpoints of every other run instead, so that all runs meet."""
+    per_run = tcfg.get("per_run", 2)
     params = ladder_params(
         variant, [version], int(tcfg.get("incumbents", 5)),
         tcfg.get("baselines"), int(tcfg.get("pair_games", 8)),
         int(tcfg.get("workers", 8)), float(tcfg.get("threshold", 0.05)),
-        False, 900.0, int(tcfg.get("keep_top") or 0), queue, per_run)
+        False, 900.0, int(tcfg.get("keep_top") or 0), queue, per_run,
+        bool(tcfg.get("openings", variant == "rbc")))
     return Q.create_and_enqueue(
         store.ladder_project(variant), f"gauntlet v{version}", SCRIPT, params,
         queue, source, "testing", ["gauntlet", f"model:v{version}", "queued"],
@@ -108,13 +114,13 @@ def execute(task) -> None:
         variant=variant, model=models or None, vs_top=vs_top, per_run=per_run,
         pair_games=int(p.get("pair_games") or 8), workers=int(p.get("workers") or 8),
         threshold=float(p.get("threshold") or 0.05), greedy=Q.truthy(p.get("greedy")),
-        seconds=float(p.get("seconds") or 900), device=None, net_cache=8,
+        seconds=float(p.get("seconds") or 900), openings=Q.truthy(p.get("openings")), device=None, net_cache=8,
         players=[], clearml_name=None, leaderboard_only=False)
     tracking.set_enabled(True)
 
     work = store.run_dir() / "ladder" / variant
     ck = work / "checkpoints"
-    out = work / Path(T.DEFAULT_OUT[variant]).name
+    out = work / store.LADDER_FILES[variant]
     out.parent.mkdir(parents=True, exist_ok=True)
     shared = store.latest_ladder_results(variant, out.name)
     if shared is not None:
@@ -125,6 +131,8 @@ def execute(task) -> None:
     rows = T.read_rows(out) if out.exists() else []
 
     field = store.field(variant)
+    may_play = L.entrants(variant, field, rows, models)
+    field = {n: f for n, f in field.items() if n in may_play}
     players = {n: n for n in (p.get("baselines") or "").split(",") if n}
     for name, (version, step, _) in field.items():
         players[name] = str(ck / f"v{version}" / f"deepnash_async_v{version}_{step}.pt")
@@ -140,7 +148,7 @@ def execute(task) -> None:
         args.pair_games = pair_games
         tasks = T.schedule(args, players, rows, names, out)
         need = defaultdict(dict)
-        for white, black, _ in tasks:
+        for white, black, *_ in tasks:
             for name in (white, black):
                 if name in field:
                     version, step, model = field[name]
@@ -175,12 +183,12 @@ def execute(task) -> None:
 
     source, queue = Q.current_source(), p.get("queue")  # read now: finish closes the task
     tracking.finish(task, None)
-    if variant == "fow" and models and queue:
+    if models and queue:
         # after finish: the leaderboard reads this task's games once it is completed
         import clearml_leaderboard
 
         try:
-            tid = clearml_leaderboard.enqueue(queue, source, parent=task.id)
+            tid = clearml_leaderboard.enqueue(queue, source, parent=task.id, variant=variant)
         except Exception as e:  # the games are safe; the next gauntlet queues it again
             print(f"[ladder] could not queue the leaderboard: {type(e).__name__}: {e}")
         else:
@@ -197,6 +205,8 @@ def main() -> None:
                     help="with --model: play the N best checkpoints of every other run")
     ap.add_argument("--baselines", nargs="*", default=None)
     ap.add_argument("--pair-games", type=int, default=8)
+    ap.add_argument("--openings", action=argparse.BooleanOptionalAction, default=None,
+                    help="start from held-out openings (default: RBC yes, Fog of War no)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--threshold", type=float, default=0.05)
     ap.add_argument("--greedy", action="store_true")
@@ -220,7 +230,8 @@ def main() -> None:
         return
     params = ladder_params(args.variant, args.model, args.vs_top, args.baselines,
                            args.pair_games, args.workers, args.threshold,
-                           args.greedy, args.seconds, args.keep_top, args.queue, args.per_run)
+                           args.greedy, args.seconds, args.keep_top, args.queue, args.per_run,
+                           args.variant == "rbc" if args.openings is None else args.openings)
     tags = [f"variant:{args.variant}", "queued", *tracking.env_tags()]
     tags += [f"model:{m}" for m in params["ladder"]["model"].split(",") if m]
     name = "ladder " + args.variant + (" " + " ".join(args.model) if args.model else "")

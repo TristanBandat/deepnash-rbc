@@ -18,6 +18,7 @@ runs/
 # read/append it); metrics jsonl and checkpoints stay machine-local
 !results/tournament.jsonl
 !results/tournament_fow.jsonl
+!results/tournament_rbc.jsonl
 !results/before_fix/tournament_fow.jsonl
 
 # arena arm definitions (tools/policy_eval.py) -- a sidecar to a .jsonl that is

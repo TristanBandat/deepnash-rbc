@@ -166,6 +166,11 @@ def resolve_source(spec: str) -> tuple[str, int]:
 
 
 # ------------------------------------------------------------------ ladder
+# The ladder file of each game on the server. RBC started a new one with the corrected move
+# output: results/tournament.jsonl holds 738 models from before that and stays as it is.
+LADDER_FILES = {"rbc": "tournament_rbc.jsonl", "fow": "tournament_fow.jsonl"}
+
+
 def ladder_project(variant: str) -> str:
     return f"{tracking.base_project()}/{variant}/ladder"
 

@@ -4,9 +4,9 @@
 The opposite of tools/clearml_backfill.py. For every version it fills
 ``checkpoints/v<version>/`` with config.json, clearml_task.json and the
 checkpoints that are missing here, and it updates the variant's ladder games
-(``results/tournament[_fow].jsonl``) from the newest finished ladder task. For Fog of
-War it also fetches the second leaderboard (tools/leaderboard.py): its games, by the
-same rule, the summary made from them, and the games against misty.
+(``results/tournament_fow.jsonl`` or ``tournament_rbc.jsonl``) from the newest finished
+ladder task. It also fetches the second leaderboard (tools/leaderboard.py): its games, by
+the same rule, the summary made from them, and in Fog of War the games against misty.
 Nothing is deleted, on either side, and neither existing checkpoints nor unchanged
 result files are downloaded again, so it is safe to rerun.
 
@@ -39,10 +39,9 @@ from deepnash_rbc.checkpoints import _version_key
 
 ROOT = Path(__file__).resolve().parent.parent
 LOOKUPS = 8  # server queries at the same time
-LEADERBOARD = "leaderboard_fow.jsonl"
-SUMMARY = "leaderboard_fow_summary.json"
+LEADERBOARD = "leaderboard_{}.jsonl"
+SUMMARY = "leaderboard_{}_summary.json"
 MISTY = "leaderboard_fow_misty.jsonl"
-LADDER = {"rbc": "tournament.jsonl", "fow": "tournament_fow.jsonl"}
 
 
 def missing_steps(vdir: Path, steps) -> list[int]:
@@ -103,17 +102,18 @@ def update_ladder(remote: Path, local: Path, dry_run: bool) -> bool:
     return True
 
 
-def pull_leaderboard(results: Path, dry_run: bool) -> bool:
+def pull_leaderboard(results: Path, dry_run: bool, variant: str = "fow") -> bool:
     """The second leaderboard. Its summary is taken only together with its games."""
-    games = store.latest_leaderboard_file("fow", LEADERBOARD, results / LEADERBOARD)
+    name, summary_name = LEADERBOARD.format(variant), SUMMARY.format(variant)
+    games = store.latest_leaderboard_file(variant, name, results / name)
     if games is None:
-        print(f"{LEADERBOARD}: no leaderboard task on the server")
+        print(f"{name}: no leaderboard task on the server")
         return True
-    if not update_ladder(games, results / LEADERBOARD, dry_run):
+    if not update_ladder(games, results / name, dry_run):
         return False
-    summary = store.latest_leaderboard_file("fow", SUMMARY, results / SUMMARY)
-    if summary not in (None, results / SUMMARY) and not dry_run:
-        shutil.copyfile(summary, results / SUMMARY)
+    summary = store.latest_leaderboard_file(variant, summary_name, results / summary_name)
+    if summary not in (None, results / summary_name) and not dry_run:
+        shutil.copyfile(summary, results / summary_name)
     return True
 
 
@@ -131,7 +131,7 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("versions", nargs="*", metavar="VERSION[@STEP]",
                     help="default: every completed run of --variant")
-    ap.add_argument("--variant", choices=tuple(LADDER), default="fow")
+    ap.add_argument("--variant", choices=tuple(store.LADDER_FILES), default="fow")
     ap.add_argument("--dry-run", action="store_true", help="only list what is missing")
     only = ap.add_mutually_exclusive_group()
     only.add_argument("--ladder-only", action="store_true", help="no checkpoints")
@@ -169,14 +169,14 @@ def main() -> int:
 
     ok = True
     if not args.no_ladder:
-        name = LADDER[args.variant]
+        name = store.LADDER_FILES[args.variant]
         remote = store.latest_ladder_results(args.variant, name, ROOT / "results" / name)
         if remote is None:
             print(f"{name}: no finished ladder task on the server")
         else:
             ok = update_ladder(remote, ROOT / "results" / name, args.dry_run)
+        ok = pull_leaderboard(ROOT / "results", args.dry_run, args.variant) and ok
         if args.variant == "fow":
-            ok = pull_leaderboard(ROOT / "results", args.dry_run) and ok
             ok = pull_misty(ROOT / "results", args.dry_run) and ok
     return 0 if ok else 1
 

@@ -1,4 +1,4 @@
-"""The second Fog of War leaderboard: a few checkpoints per run, all pairings.
+"""The second leaderboard of each game: a few checkpoints per run, all pairings.
 
 The gauntlet ladder (tools/tournament.py) plays a new run against a handful of
 opponents, always from the normal start. This one takes three checkpoints of
@@ -7,6 +7,10 @@ every run and plays all of them against each other, on two boards:
   start     the normal start, every pairing
   openings  the held-out openings (openings/fow_balanced_test.txt), each played
             with both colours, never two checkpoints of the same run
+
+Both games have one. In RBC, old runs are represented by a fixed panel
+(:data:`RBC_PANEL`), and checkpoints of one run never meet: they exploit each other
+(v0.8.0 at 80k won 200 of 200 games against its own 70k).
 
 Everything here is pure: which checkpoints enter, which games are missing, what
 one game says about a player, and the summary of all games. tools/leaderboard.py
@@ -30,6 +34,11 @@ from .checkpoint_bands import judge_runs
 
 BOARDS = ("start", "openings")
 CHECKPOINTS = 3  # per run, the last one included
+# The old RBC runs that new ones are compared with, one checkpoint of each. There are too
+# many of them to play all. They were trained with the move-score bug (docs/algorithm.md).
+RBC_PANEL = ("v0.8.0_80000", "v0.13.0_60000", "v0.14.0_70000", "v0.18.0_160000",
+             "v0.22.0_50000", "v0.27.0_80000", "v0.41.0_320000", "v0.42.0_100000",
+             "v0.49.0_130000", "v0.62.0_30000")
 _PLAYER = re.compile(r"(v\d+\.\d+\.\d+)_(\d+)")
 # the king is worth more than anything it could be traded for
 _VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5,
@@ -48,6 +57,16 @@ def step_of(player: str) -> Optional[int]:
 
 
 # ---------------------------------------------------------------- selection
+def entrants(variant: str, available: Iterable[str], ladder: list[dict],
+             runs: Iterable[str] = ()) -> set[str]:
+    """The checkpoints that may play. Fog of War: all. RBC: the panel, what is on the
+    ladder already, and the new ``runs``."""
+    if variant == "fow":
+        return set(available)
+    known = {*RBC_PANEL, *(r[s] for r in ladder for s in ("white", "black"))}
+    return {p for p in available if p in known or run_of(p) in set(runs)}
+
+
 def select(ladder: list[dict], available: Iterable[str],
            entered: Iterable[str] = (), k: int = CHECKPOINTS) -> dict[str, dict]:
     """Per run: its last checkpoint and its ``k - 1`` best others.
@@ -88,16 +107,19 @@ def pair_openings(a: str, b: str, n_openings: int, count: int) -> list[int]:
 
 def missing_games(players: list[str], rows: list[dict], start_games: int,
                   openings_per_pair: int, n_openings: int,
-                  versus: Optional[str] = None) -> list[tuple]:
+                  versus: Optional[str] = None, within_runs: bool = True) -> list[tuple]:
     """``(a, b, [(board, opening, white), ...])`` for each pairing that has games
     left, in a random order that is the same every time. With ``versus``, only the
-    pairings of ``players`` with that one opponent."""
+    pairings of ``players`` with that one opponent. Without ``within_runs``, the
+    checkpoints of a run do not meet, not even from the normal start."""
     done = Counter((r["board"], r["opening"], r["white"], r["black"])
                    for r in rows if r["winner"] != "error")
     out = []
     pairs = (combinations(sorted(players), 2) if versus is None else
              [tuple(sorted((p, versus))) for p in sorted(players)])
     for a, b in pairs:
+        if not within_runs and run_of(a) == run_of(b):
+            continue
         games = []
         for i, (white, black) in enumerate(((a, b), (b, a))):
             want = start_games // 2 + (i < start_games % 2)
@@ -161,7 +183,8 @@ def behaviour(moves: Iterable[chess.Move], opening: int = 0) -> dict[str, list[i
     king_left                       after the move, the own king can be taken
     king_left_avoidable             ... although another move would have saved it
 
-    What a player can take it always sees. Threats against itself it may not.
+    What a player can take it always sees in Fog of War. Threats against itself it may
+    not, and in RBC neither. A turn without a move is the null move there.
     """
     count = {chess.WHITE: Counter(), chess.BLACK: Counter()}
     board = chess.Board()
@@ -178,7 +201,7 @@ def behaviour(moves: Iterable[chess.Move], opening: int = 0) -> dict[str, list[i
         c["piece_taken"] += move in free
         king = board.king(not me)
         c["king_free"] += bool(board.attackers(me, king))
-        if move.to_square == king:
+        if move and move.to_square == king:  # the null move goes to a1
             c["king_taken"] += 1
             break
         before = board.copy(stack=False)
@@ -325,12 +348,12 @@ def habits(rows: list[dict], players: list[str]) -> list[dict]:
 
 
 def summarize(rows: list[dict], selection: dict[str, dict], bots: Iterable[str],
-              settings: Mapping, resamples: int = 200) -> dict:
+              settings: Mapping, resamples: int = 200, anchor: str = "attacker") -> dict:
     players = players_of(selection, bots)
     out = {"settings": dict(settings), "selection": selection,
            "errors": sum(r["winner"] == "error" for r in rows), "boards": {}}
     for board in BOARDS:
         mine = [r for r in rows if r["board"] == board]
-        out["boards"][board] = {**rate(mine, players, resamples=resamples),
+        out["boards"][board] = {**rate(mine, players, anchor, resamples),
                                 "habits": habits(mine, players)}
     return out

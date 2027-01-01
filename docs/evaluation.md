@@ -70,7 +70,7 @@ step (`cleaned:<step>`). After that, only checkpoints from further training are 
 
 The tournament plays a new run against a few opponents, always from the normal start,
 where many games repeat one memorised line. `tools/leaderboard.py` is a smaller and
-stricter comparison for Fog of War:
+stricter comparison, described here for Fog of War ([RBC](#rbc) is below):
 
 - Each run enters with three checkpoints: the last one and its two best others in the
   tournament. A run keeps them until it is trained further, then they are chosen again.
@@ -152,6 +152,27 @@ task queues `scripts/clearml_misty.py` for the games that are missing.
 ```sh
 uv run --group fow-bench python tools/leaderboard.py --misty --workers 8
 ```
+
+### RBC
+
+RBC runs go through the same steps on ClearML when their sweep file has a `tournament`
+section: the tournament plays the new run, then `scripts/clearml_leaderboard.py --variant rbc`
+adds it to the second leaderboard. `tools/clearml_pull.py --variant rbc --ladder-only` downloads
+the results. Four things differ:
+
+- **Openings in the tournament too.** From the normal start, RBC models repeat nearly the
+  same game, so more games add little. Both sides play the given moves, but sense as they like.
+- **mht instead of misty.** mht, the strongest bot, needs only seconds per game. It plays in
+  the leaderboard itself, so there is no third step. The zero of the ratings is trout, which
+  is about as strong as the old models.
+- **A fixed panel of old runs.** There are more than 50, so ten of them stand for all
+  (`RBC_PANEL` in `src/deepnash_rbc/analysis/leaderboard.py`).
+- **No games within a run.** Its checkpoints exploit each other: v0.8.0 at 80k won 200 of 200
+  games against its own 70k.
+
+The games are in `results/tournament_rbc.jsonl` and `results/leaderboard_rbc.jsonl`. The older
+`results/tournament.jsonl` holds the 738 models from before the corrected move output and is not
+continued on ClearML.
 
 ## Move quality
 

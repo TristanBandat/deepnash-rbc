@@ -5,7 +5,8 @@ With no player arguments, every checkpoint under checkpoints/v*/ plus the
 random, trout and mht baselines is entered automatically. Players can also be
 given explicitly as checkpoint paths/globs and/or baseline names (random,
 attacker, trout, mht). Every unordered pair plays --pair-games games with
-alternating colors; results are appended to a JSONL file, and re-running the
+alternating colors, from the normal start or, with --openings, from held-out
+openings; results are appended to a JSONL file, and re-running the
 same command resumes (only the games still missing for each pair are
 scheduled). New checkpoints are picked up on the next run and only their
 missing pairings are played -- finished pairs are never repeated.
@@ -71,6 +72,7 @@ from itertools import combinations
 from pathlib import Path
 
 from deepnash_rbc import tracking
+from deepnash_rbc.analysis.leaderboard import pair_openings
 from deepnash_rbc.checkpoints import checkpoint_variant
 from deepnash_rbc.fow.opponents import FOW_BASELINES
 
@@ -83,7 +85,16 @@ DEFAULT_BASELINES = {"rbc": ["random", "trout", "mht"],
 # one ladder per game: ratings of different variants are not comparable
 DEFAULT_OUT = {"rbc": "results/tournament.jsonl", "fow": "results/tournament_fow.jsonl"}
 
+# balanced positions after 8 moves each that no model was trained on
+OPENINGS = ROOT / "openings" / "fow_balanced_test.txt"
+
 _WORKER: dict = {}
+
+
+def openings() -> tuple:
+    from deepnash_rbc.fow.play import load_openings
+
+    return load_openings(str(OPENINGS))
 
 
 # ------------------------------------------------------------------ players
@@ -176,23 +187,26 @@ def _make_player(name: str):
 
 
 def _play_game(task):
-    """(white_name, black_name, seconds) -> result row dict."""
+    """(white_name, black_name, seconds[, opening]) -> result row dict."""
     import chess
-    from reconchess import LocalGame, play_local_game
     from deepnash_rbc.config import TrainConfig
     from deepnash_rbc.fow.play import play_fow_game
+    from deepnash_rbc.rbc_play import play_rbc_game
 
-    white_name, black_name, seconds = task
+    white_name, black_name, seconds, *rest = task
     row = {"white": white_name, "black": black_name, "ts": round(time.time(), 1)}
+    if rest:
+        row["opening"] = rest[0]
     try:
+        opening = openings()[rest[0]] if rest else ()
         white = _make_player(white_name)
         black = _make_player(black_name)
         if _WORKER["variant"] == "fow":  # untimed
-            hist = play_fow_game(white, black, max_turns=TrainConfig().fow_max_turns)
+            hist = play_fow_game(white, black, max_turns=TrainConfig().fow_max_turns,
+                                 opening=opening)
             winner, reason = hist.winner, hist.reason
         else:
-            winner, reason, hist = play_local_game(
-                white, black, game=LocalGame(seconds_per_player=seconds))
+            winner, reason, hist = play_rbc_game(white, black, seconds, opening)
     except Exception as e:
         row.update(winner="error", reason=f"{type(e).__name__}: {e}")
         return row
@@ -321,13 +335,17 @@ def pairs_per_run(players: Collection[str], rows: list[dict], focus: set[str],
 
 def schedule(args, players: dict[str, str], rows: list[dict],
              focus: set[str], out: Path) -> list[tuple]:
-    """The games still to play: (white, black, seconds), shuffled."""
+    """The games still to play: (white, black, seconds), shuffled. With
+    ``args.openings``, a fourth entry says which opening. Each pairing has openings of
+    its own and plays them with both colours."""
     # resume: schedule only what is missing per pair
     done = defaultdict(int)
+    from_opening = set()
     opponents = defaultdict(set)
     for r in rows:
         if r["winner"] != "error":
             done[frozenset((r["white"], r["black"]))] += 1
+            from_opening.add((r["white"], r["black"], r.get("opening")))
             opponents[r["white"]].add(r["black"])
             opponents[r["black"]].add(r["white"])
 
@@ -400,6 +418,13 @@ def schedule(args, players: dict[str, str], rows: list[dict],
 
     tasks = []
     for a, b in pairs:
+        if getattr(args, "openings", False):
+            a, b = sorted((a, b))
+            games = [(white, black, args.seconds, k)
+                     for k in pair_openings(a, b, len(openings()), (args.pair_games + 1) // 2)
+                     for white, black in ((a, b), (b, a))][:args.pair_games]
+            tasks += [g for g in games if (*g[:2], g[3]) not in from_opening]
+            continue
         have = done[frozenset((a, b))]
         for g in range(have, args.pair_games):
             white, black = (a, b) if g % 2 == 0 else (b, a)
@@ -426,6 +451,9 @@ def main():
                     help="game to play; only checkpoints trained on it may enter")
     ap.add_argument("--pair-games", type=int, default=8,
                     help="games per unordered pair (colors alternate)")
+    ap.add_argument("--openings", action="store_true",
+                    help="start from held-out openings, each with both colours, instead of "
+                         "the normal start, where RBC models repeat nearly the same game")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seconds", type=float, default=900,
                     help="clock per player per game (server default 900)")

@@ -1,7 +1,8 @@
 #!/usr/bin/env python
-"""The second Fog of War leaderboard as a ClearML task (see tools/leaderboard.py).
+"""The second leaderboard of a game as a ClearML task (see tools/leaderboard.py).
 
     uv run --extra clearml python scripts/clearml_leaderboard.py --queue cpu
+    uv run --extra clearml python scripts/clearml_leaderboard.py --variant rbc --queue cpu
 
 Every gauntlet (scripts/clearml_ladder.py) queues one of these when it is done, so
 the leaderboard follows the ladder. The task
@@ -12,7 +13,8 @@ the leaderboard follows the ladder. The task
    that are missing, so a new run costs only its own pairings,
 3. uploads both files as artifacts, the games compressed and also every ten minutes: a task that
    was stopped is continued by the next one,
-4. queues the games against misty (scripts/clearml_misty.py) for what is new.
+4. in Fog of War, queues the games against misty (scripts/clearml_misty.py) for what is
+   new. RBC needs no such step: its strongest bot, mht, plays in the leaderboard itself.
 
 Its ``leaderboard/*`` parameters are the options below. Like ladder tasks, these
 must run one at a time (one CPU agent), or games would be lost.
@@ -39,41 +41,49 @@ from deepnash_rbc import tracking  # noqa: E402
 from deepnash_rbc.analysis import leaderboard as L  # noqa: E402
 
 SCRIPT = "scripts/clearml_leaderboard.py"
-VARIANT = "fow"
+VARIANT = "fow"  # unless a task says otherwise
 UPLOAD_EVERY = 600  # seconds
 DEFAULTS = {**B.DEFAULTS, "workers": 12}
 
 
-def enqueue(queue: str, source: dict, parent: Optional[str] = None, **params) -> Optional[str]:
+def defaults(variant: str) -> dict:
+    return {**DEFAULTS, **B.GAMES_OF[variant].defaults, "workers": DEFAULTS["workers"]}
+
+
+def enqueue(queue: str, source: dict, parent: Optional[str] = None, variant: str = VARIANT,
+            **params) -> Optional[str]:
     """Queue the task, unless one is waiting already: it will see the new run too."""
     clearml = tracking._clearml()
-    waiting = clearml.Task.query_tasks(project_name=store.leaderboard_project(VARIANT),
+    project = store.leaderboard_project(variant)
+    waiting = clearml.Task.query_tasks(project_name=project,
                                        task_filter={"status": ["queued"]})
     if waiting:
         print(f"[leaderboard] task {waiting[0]} is waiting already")
         return None
     return Q.create_and_enqueue(
-        store.leaderboard_project(VARIANT), "leaderboard fow", SCRIPT,
-        {"leaderboard": Q.str_params({**DEFAULTS, **params, "queue": queue})}, queue, source,
-        "testing", [f"variant:{VARIANT}", "queued"], parent=parent)
+        project, f"leaderboard {variant}", SCRIPT,
+        {"leaderboard": Q.str_params({**defaults(variant), **params, "variant": variant,
+                                      "queue": queue})},
+        queue, source, "testing", [f"variant:{variant}", "queued"], parent=parent)
 
 
-def _shared(find, name: str, work: Path) -> list[dict]:
+def _shared(find, name: str, work: Path, variant: str = VARIANT) -> list[dict]:
     """The rows of a file on the server, copied into ``work``."""
     out = work / name
     out.unlink(missing_ok=True)  # the server is the source of truth
-    found = find(VARIANT, name)
+    found = find(variant, name)
     if found is None:
         return []
     shutil.copyfile(found, out)
     return T.read_rows(out)
 
 
-def download(tasks: list[tuple], selection: dict, field: dict, ck: Path) -> dict[str, str]:
+def download(tasks: list[tuple], selection: dict, field: dict, ck: Path,
+             variant: str = VARIANT) -> dict[str, str]:
     """Fetch the checkpoints that have games to play. Returns player -> path."""
     players = {}
     needed = {n for a, b, _ in tasks for n in (a, b)}
-    training = store.training_tasks(VARIANT)
+    training = store.training_tasks(variant)
     for run, d in selection.items():
         version = run[1:]
         steps = [s for s in d["steps"] if f"{run}_{s}" in needed]
@@ -101,36 +111,44 @@ def uploader(task, total: int, name: str, out: Path):
 
 
 def execute(task) -> None:
-    p = {**DEFAULTS, **(task.get_parameters_as_dict().get("leaderboard") or {})}
+    p = task.get_parameters_as_dict().get("leaderboard") or {}
+    variant = p.get("variant") or VARIANT
+    p, game = {**defaults(variant), **p}, B.GAMES_OF[variant]
     settings = {"start_games": int(p["start_games"]), "threshold": float(p["threshold"]),
                 "openings_per_pair": int(p["openings_per_pair"])}
     tracking.set_enabled(True)
-    work = store.run_dir() / "leaderboard" / VARIANT
+    if variant == "rbc":
+        B.check_engine("mht")
+    work = store.run_dir() / "leaderboard" / variant
     work.mkdir(parents=True, exist_ok=True)
-    ladder = _shared(store.latest_ladder_results, B.LADDER, work)
+    ladder = _shared(store.latest_ladder_results, game.ladder, work, variant)
     if not ladder:
         raise SystemExit("no ladder results on the server: nothing to choose from")
-    rows = _shared(store.latest_leaderboard_file, B.GAMES, work)
-    out = work / B.GAMES
+    rows = _shared(store.latest_leaderboard_file, game.games, work, variant)
+    out = work / game.games
 
-    field = store.field(VARIANT)
+    field = store.field(variant)
+    may_play = L.entrants(variant, field, ladder)
+    field = {n: f for n, f in field.items() if n in may_play}
     entered = {r[s] for r in rows for s in ("white", "black")}
     selection = L.select(ladder, field, entered)
-    names = L.players_of(selection, B.BOTS)
+    names = L.players_of(selection, game.bots)
     tasks = L.missing_games(names, rows, settings["start_games"],
-                            settings["openings_per_pair"], B.n_openings())
+                            settings["openings_per_pair"], B.n_openings(),
+                            within_runs=game.within_runs)
     total = sum(len(g) for *_, g in tasks)
     print(f"[leaderboard] {len(selection)} runs, {len(names)} players, {total} games "
           f"to play, {len(rows)} played")
 
-    players = {b: b for b in B.BOTS}
-    players |= download(tasks, selection, field, work / "checkpoints")
-    on_progress = uploader(task, total, B.GAMES, out)
-    B.play(tasks, players, rows, out, int(p["workers"]), settings["threshold"], on_progress)
+    players = {b: b for b in game.bots}
+    players |= download(tasks, selection, field, work / "checkpoints", variant)
+    on_progress = uploader(task, total, game.games, out)
+    B.play(tasks, players, rows, out, int(p["workers"]), settings["threshold"], on_progress,
+           variant)
     if rows:
-        store.upload_games(task, B.GAMES, out)
-    summary = B.write_summary(rows, selection, settings, work / B.SUMMARY)
-    task.upload_artifact(B.SUMMARY, artifact_object=str(work / B.SUMMARY),
+        store.upload_games(task, game.games, out)
+    summary = B.write_summary(rows, selection, settings, work / game.summary, variant)
+    task.upload_artifact(game.summary, artifact_object=str(work / game.summary),
                          wait_on_upload=True)
     B.print_summary(summary)
     logger = task.get_logger()
@@ -142,7 +160,7 @@ def execute(task) -> None:
     logger.report_single_value("errors", summary["errors"])
     source, queue = Q.current_source(), p.get("queue")  # read now: finish closes the task
     tracking.finish(task, None)
-    if queue:
+    if queue and variant == "fow":
         # after finish: it reads which checkpoints entered from this task's games
         import clearml_misty
 
@@ -157,7 +175,9 @@ def execute(task) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--start-games", type=int, default=DEFAULTS["start_games"])
+    ap.add_argument("--variant", choices=tuple(B.GAMES_OF), default=VARIANT)
+    ap.add_argument("--start-games", type=int, default=None,
+                    help="default 8, RBC 4")
     ap.add_argument("--openings-per-pair", type=int, default=DEFAULTS["openings_per_pair"])
     ap.add_argument("--workers", type=int, default=DEFAULTS["workers"])
     ap.add_argument("--threshold", type=float, default=DEFAULTS["threshold"])
@@ -176,8 +196,11 @@ def main() -> None:
                             else e)
             raise
         return
-    tid = enqueue(args.queue, Q.git_source(args.allow_dirty),
-                  start_games=args.start_games, openings_per_pair=args.openings_per_pair,
+    start_games = args.start_games
+    if start_games is None:
+        start_games = defaults(args.variant)["start_games"]
+    tid = enqueue(args.queue, Q.git_source(args.allow_dirty), variant=args.variant,
+                  start_games=start_games, openings_per_pair=args.openings_per_pair,
                   workers=args.workers, threshold=args.threshold)
     if tid:
         print(f"task {tid} -> queue {args.queue}")

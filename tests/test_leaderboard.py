@@ -122,11 +122,12 @@ def test_habits_repeats_and_worst():
     assert h[a]["worst"] == {"opponent": "v0.2.0", "score": 0.0, "games": 3}
 
 
+@pytest.mark.parametrize("variant", ["fow", "rbc"])
 @pytest.mark.parametrize("opening", [None, 0])
-def test_bots_play_a_recorded_game(opening):
+def test_bots_play_a_recorded_game(opening, variant):
     import leaderboard as B
 
-    B.T._WORKER.update(players={"attacker": "attacker", "random": "random"}, variant="fow")
+    B.T._WORKER.update(players={"attacker": "attacker", "random": "random"}, variant=variant)
     row = B._play("random", "attacker", "start" if opening is None else "openings", opening)
     assert row["winner"] != "error", row
     assert len(row["moves"].split()) == row["plies"] > 0
@@ -158,3 +159,36 @@ def test_misty_does_not_start_without_its_engine(monkeypatch):
     monkeypatch.setenv("STOCKFISH_EXECUTABLE", "/nowhere/stockfish")
     with pytest.raises(SystemExit, match="Stockfish"):
         B.check_misty()
+
+
+def test_passing_does_not_take_a_king_on_a1():
+    # both kings walk until the white one stands on a1, then black passes (a null move
+    # has a1 as its target) and the game goes on
+    moves = "a2a3 a7a6 a1a2 b7b6 b2b3 c7c6 c1b2 d7d6 d2d3 e7e6 b1d2 f7f6 d1b1 g7g6 " \
+            "e1d1 h7h6 d1c1 a6a5 b1d1 b6b5 c1b1 c6c5 b2c3 d6d5 b1a1"
+    black = counts(moves + " 0000 h2h3 h6h5", "black")
+    assert black["king_taken"] == 0 and black["moves"] == 14
+
+
+def test_rbc_plays_the_panel_and_new_runs_but_never_within_a_run():
+    there = {*L.RBC_PANEL, "v0.8.0_70000", "v0.200.0_10", "v0.200.0_20", "v0.201.0_10"}
+    ladder = [game("v0.201.0_10", "mht", "white")]
+    assert L.entrants("fow", there, ladder) == there
+    assert L.entrants("rbc", there, ladder) == {*L.RBC_PANEL, "v0.201.0_10"}
+    assert L.entrants("rbc", there, [], ["v0.200.0"]) == {
+        *L.RBC_PANEL, "v0.200.0_10", "v0.200.0_20"}
+    tasks = L.missing_games(["v0.200.0_10", "v0.200.0_20", "mht"], [], 4, 3, 100,
+                            within_runs=False)
+    assert {t[:2] for t in tasks} == {("mht", "v0.200.0_10"), ("mht", "v0.200.0_20")}
+
+
+def test_the_rbc_leaderboard_is_measured_from_trout(tmp_path):
+    import leaderboard as B
+
+    rows = [game(p, "trout", w, board=b, opening=0) for p, w in
+            (("v0.8.0_80000", "black"), ("v0.200.0_10", "white"), ("v0.200.0_10", "black"))
+            for b in L.BOARDS for _ in range(4)]
+    chosen = {r: {"steps": [s]} for r, s in (("v0.8.0", 80000), ("v0.200.0", 10))}
+    out = B.write_summary(rows, chosen, {}, tmp_path / "s.json", "rbc")
+    elo = {r["player"]: r["elo"] for r in out["boards"]["openings"]["players"]}
+    assert elo["trout"] == 0 and elo["v0.200.0_10"] > elo["v0.8.0_80000"]
