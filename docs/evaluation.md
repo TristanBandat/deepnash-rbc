@@ -170,6 +170,13 @@ the results. Four things differ:
 - **No games within a run.** Its checkpoints exploit each other: v0.8.0 at 80k won 200 of 200
   games against its own 70k.
 
+The notebook shows points against the panel, where every opponent counts the same, because in
+RBC the result depends a lot on who plays:
+
+```sh
+uv run --group notebooks marimo edit notebooks/rbc/rbc_leaderboard.py
+```
+
 The games are in `results/tournament_rbc.jsonl` and `results/leaderboard_rbc.jsonl`. The older
 `results/tournament.jsonl` holds the 738 models from before the corrected move output and is not
 continued on ClearML.

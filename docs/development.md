@@ -42,6 +42,7 @@ uv run --group notebooks marimo edit notebooks/rbc/tournament_elo.py
 | `rbc/tournament_elo.py` | How the rating develops during each run |
 | `fow/fow_elo.py` | The same for the Fog of War runs, with a chart per group of variants, model cards, "what if" ratings and games against a checkpoint |
 | `fow/fow_leaderboard.py` | The second Fog of War leaderboard, one question per chart |
+| `rbc/rbc_leaderboard.py` | The second leaderboard for the new RBC models, against a fixed panel of old ones |
 | `rbc/policy_eval.py` | Drawing actions at random against always taking the best |
 | `rbc/sense_behavior.py` | Where a model looks, and when |
 | `rbc/rbc_games_explore.py` | The bot's games on the RBC server |
