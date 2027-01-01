@@ -160,7 +160,7 @@ DRIFT, FADE = 40.0, 0.5  # a run's slow deviation from it in Elo, and its length
 
 @dataclass
 class Trajectory:
-    """The learning curve of a run, Elo with attacker = 0. Both parts are the same curve."""
+    """The learning curve of a run, by default with attacker = 0. Both parts are the same curve."""
 
     fitted: list[tuple[int, float]]  # up to its last checkpoint, for a fork from its parent's first
     ahead: list[tuple[int, float, float, float]]  # step, curve, and -+1 sd of a checkpoint there
@@ -194,17 +194,18 @@ def _learning_curve(steps, elo: np.ndarray, cov: np.ndarray, points
                          + SPREAD ** 2)
 
 
-def trajectories(rows: list[dict], forks: Optional[dict[str, tuple[str, int]]] = None
-                 ) -> dict[str, Trajectory]:
+def trajectories(rows: list[dict], forks: Optional[dict[str, tuple[str, int]]] = None,
+                 zero: str = "attacker") -> dict[str, Trajectory]:
     """The learning curve of every run, and how it goes on if the run is trained further.
 
     ``forks`` maps a run that continues another one to that run and the step it left it:
     up to there both are the same network, so those checkpoints count for its curve too.
+    ``zero`` is the player at Elo 0.
     It knows nothing but the ratings of the run itself. Only for the charts: ``judge`` has its
     own, more flexible curve."""
     names, elo, cov = ratings(rows)
-    if "attacker" in names:  # errors of the differences, the level of all ratings is arbitrary
-        a = names.index("attacker")
+    if zero in names:  # errors of the differences, the level of all ratings is arbitrary
+        a = names.index(zero)
         elo, cov = elo - elo[a], cov - cov[:, [a]] - cov[[a], :] + cov[a, a]
     runs = defaultdict(list)
     for i, name in enumerate(names):
