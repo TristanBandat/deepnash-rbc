@@ -6,7 +6,7 @@
 
 Rates every player in ``results/tournament_fow.jsonl`` together, so all runs are on
 the same, latest ladder, anchored at attacker = 0. Only runs with material in the reward are
-shown, a switch at the top shows all. Runs of the same model with different
+shown at first, a switch at the top shows all and the group picker has the others. Runs of the same model with different
 seeds are grouped. First the final recipe and the steps that led to it in one large chart,
 then the final recipe in other sizes against the games it has seen, then one chart per
 picked group (such as xLSTM square) with its variants, and one small chart per model. Clicking a graph opens a card with the model's seeds
@@ -144,17 +144,23 @@ def _(
 
 @app.cell(hide_code=True)
 def _(
-    ROOT, SimpleNamespace, axes, baselines, before, before_games, both_sides, close_card, get_card,
-    curves, json, ladder, mean_curves, mean_of_seeds, mo, models, pl, rated, runs, sides, xmax, ylim,
+    SimpleNamespace, axes, before, before_games, both_sides, hidden_apart, mean_of_seeds, rated, sides,
 ):
-    # What the charts and cards of a ladder need: this one, and the one from before the fix.
-    now = SimpleNamespace(rated=rated, ladder=ladder, runs=runs, models=models, sides=sides,
-                          baselines=baselines, means=mean_curves, axes=(xmax, ylim), curves=curves)
+    # What the charts by group and the cards of a ladder need: this one with all its runs, also
+    # those that are not shown above, and the one from before the fix.
+    now = SimpleNamespace(
+        ladder=rated.ladder, runs=rated.runs, models=hidden_apart(rated.models), sides=sides,
+        baselines=rated.baselines, means=mean_of_seeds(rated.ladder),
+        axes=axes(rated.ladder, rated.curves), curves=rated.curves)
     then = before and SimpleNamespace(
-        rated=before, ladder=before.ladder, runs=before.runs, models=before.models,
+        ladder=before.ladder, runs=before.runs, models=before.models,
         sides=both_sides(before_games), baselines=before.baselines,
         means=mean_of_seeds(before.ladder), axes=axes(before.ladder, {}), curves={})
+    return now, then
 
+
+@app.cell(hide_code=True)
+def _(ROOT, close_card, get_card, json, mo, now, pl, then):
     def card_at(place):
         """The model card, if it was opened here."""
         if get_card() is None or get_card()[0] != place:
@@ -167,9 +173,8 @@ def _(
             return mo.md(f"**{player}** is left out by *What if*.")
         r = row.row(0, named=True)
         model = models.filter(pl.col("model") == r["model"]).row(0, named=True)
-        every = source.rated  # also the runs that are not shown
-        place_of = every.models["model"].to_list().index(r["model"]) + 1
-        rank = (every.ladder["elo"] > r["elo"]).sum() + 1
+        place_of = models["model"].to_list().index(r["model"]) + 1
+        rank = (ladder["elo"] > r["elo"]).sum() + 1
         score = sides.filter(pl.col("player") == player)["score"]
 
         lines = ["| seed | version | peak | last |", "|---|---|---|---|"]
@@ -221,13 +226,13 @@ def _(
             mo.hstack([mo.md(f"### {r['model']}"), close_card], align="center"),
             mo.md(f"Mean peak **{model['mean_peak']}** over {model['seeds']} "
                   f"seed{'s' if model['seeds'] > 1 else ''}, place {place_of} of "
-                  f"{every.models.height} models."),
+                  f"{models.height} models."),
             mo.md("\n".join(lines)),
             mo.md("\n".join(setup)),
             # Text and table apart: together, marimo puts a large gap between them.
             mo.md(f"Clicked checkpoint: **{player}**"),
             mo.md("| Elo | rank | score | games |\n|---|---|---|---|\n"
-                  f"| {r['elo']:.0f} ± {r['se']:.0f} | {rank} of {every.ladder.height} | "
+                  f"| {r['elo']:.0f} ± {r['se']:.0f} | {rank} of {ladder.height} | "
                   f"{score.mean():.0%} | {len(score)} |"),
         ], gap=0.4))
 
@@ -245,7 +250,7 @@ def _(
         return mo.Html('<div style="display: flex; flex-wrap: wrap; gap: 12px; '
                        f'align-items: flex-start">{"".join(parts)}</div>')
 
-    return beside, now, then
+    return (beside,)
 
 
 @app.cell(hide_code=True)
@@ -332,7 +337,8 @@ def _(CODES_TEXT, mo):
     **after the fix** (*a* in the brackets) and **before the fix** are therefore apart, and only the first
     are in the rest of this notebook. Pick the groups
     to show; a group is a network and how the board is turned into tokens for its mixer
-    (mean, flatten or square, the CNNs have none).
+    (mean, flatten or square, the CNNs have none). Runs that the switch at the top hides can be
+    picked here too, in the groups *without material*.
 
     The **large chart** of a group compares its variants: the thick dashed line is
     the mean over the seeds, the thin lines are the seeds. A model with one seed has a thick
@@ -363,17 +369,16 @@ def _(CODES_TEXT, mo):
 
 
 @app.cell
-def _(
-    PALETTE, ahead, baselines, clickable, curves, ladder, models, pl, runs, tip, xmax, ylim,
-):
+def _(PALETTE, ahead, clickable, now, pl, tip):
     def small_graph(name):
+        ladder, runs, curves, (xmax, ylim) = now.ladder, now.runs, now.curves, now.axes
         seeds = runs.filter(pl.col("model") == name).sort("seed", "order")
         best = seeds.sort("peak_elo", descending=True).row(0, named=True)
         spec = {
             "title": name, "width": 400, "height": 280, "xmax": xmax * 1.04,
             "ylim": list(ylim), "xticks": list(range(0, xmax + 1, 40000)),
             "yticks": list(range(int(-(-ylim[0] // 200) * 200), int(ylim[1]) + 1, 200)),
-            "refs": [{"y": elo} for elo in baselines.values()],
+            "refs": [{"y": elo} for elo in now.baselines.values()],
             "anywhere": f"{best['version']}_{best['peak_step']}",
             "bands": [], "lines": [], "dots": [], "legend": [],
         }
@@ -404,7 +409,7 @@ def _(
     # Apart from the layout below, so that opening a card does not draw them again.
     small_graphs = {
         name: small_graph(name)
-        for name in models.filter("fixed")["model"]
+        for name in now.models.filter("fixed")["model"]
     }
     return (small_graphs,)
 
@@ -450,7 +455,7 @@ def _(BASELINES, PALETTE, ahead, clickable, now, pl, then, tip):
         known, out = set(models["model"]), {}
         for (group,), part in models.sort("order").group_by("group", maintain_order=True):
             names = part["model"].to_list()
-            base = [b for b in [BASELINES.get(group)] if b in known]
+            base = [b for b in [BASELINES.get(group.removesuffix(", without material"))] if b in known]
             size = len(PALETTE) - len(base)
             parts = [base + names[i:i + size] for i in range(0, len(names), size)]
             out[group] = [variants_graph(group, names, f"{prefix}{group} {i}", source)
@@ -463,11 +468,11 @@ def _(BASELINES, PALETTE, ahead, clickable, now, pl, then, tip):
 
 
 @app.cell
-def _(FINAL, before, mo, pl, seen):
+def _(FINAL, before, full, hidden_apart, mo, pl, seen):
     # From the full ladder, so that "what if" does not reset the picks.
-    def group_picker(rated, fixed, picked):
+    def group_picker(models, fixed, picked):
         sizes = {}
-        for r in rated.models.sort("order").iter_rows(named=True):
+        for r in models.sort("order").iter_rows(named=True):
             if r["fixed"] == fixed:
                 sizes[r["group"]] = sizes.get(r["group"], 0) + 1
         options = {f"{g}  ({n} model{'s' if n > 1 else ''})": g for g, n in sizes.items()}
@@ -475,13 +480,13 @@ def _(FINAL, before, mo, pl, seen):
                                  label="groups", full_width=True)
 
     _own = seen.models.filter(pl.col("model") == FINAL)["group"].to_list()  # the group of the final model
-    after_picker = group_picker(seen, fixed=True, picked=_own or seen.models["group"].to_list())
-    before_picker = group_picker(before, fixed=False, picked=[]) if before else None
+    after_picker = group_picker(hidden_apart(full.models), fixed=True, picked=_own or seen.models["group"].to_list())
+    before_picker = group_picker(before.models, fixed=False, picked=[]) if before else None
     return after_picker, before_picker
 
 
 @app.cell
-def _(beside, mo, models, pl, small_graphs, then_graphs, variant_graphs):
+def _(beside, mo, now, pl, small_graphs, then_graphs, variant_graphs):
     def show_then(groups):
         """The variants of each group from before the fix."""
         return mo.vstack([
@@ -498,7 +503,7 @@ def _(beside, mo, models, pl, small_graphs, then_graphs, variant_graphs):
             parts.append(mo.md(f"#### {group}"))
             for i, graph in enumerate(variant_graphs[group]):
                 parts.append(beside([graph], [f"{group} {i}"]))
-            names = [n for n in models.filter(pl.col("group") == group).sort("order")["model"]
+            names = [n for n in now.models.filter(pl.col("group") == group).sort("order")["model"]
                      if n in small_graphs]
             for i in range(0, len(names), columns):
                 row = names[i:i + columns]
@@ -1008,7 +1013,14 @@ def _(SimpleNamespace, all_switch, full, pl):
                                n_games=rated.n_games, curves=curves)
 
     seen = only_shown(full)
-    return only_shown, seen
+
+    def hidden_apart(models):
+        """With the models that are not shown in groups of their own, so that they can be picked."""
+        return models.with_columns(
+            pl.when(pl.col("model").is_in(seen.models["model"].to_list())).then("group")
+            .otherwise(pl.col("group") + ", without material").alias("group"))
+
+    return hidden_apart, only_shown, seen
 
 
 @app.cell
