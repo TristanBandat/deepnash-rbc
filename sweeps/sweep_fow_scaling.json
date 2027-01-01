@@ -1,0 +1,189 @@
+{
+  "_comment": "Does strength grow with the size of the network and the number of games? The recipe of v0.153.0 and v0.154.0 (1.41M weights in the policy network, 128 channels, 64 per square) with half (0.69M, 88 and 44) and double the weights (2.62M, 176 and 88), two seeds each, 120k steps. The critic has the same size as the policy network. Nothing else changes: every run gets 20 new games per learner step, so equal steps are equal games (2.4M at 120k). The double runs play 64 instead of 128 games per process to save GPU memory. Controls: v0.153.0 and v0.154.0 at the same steps. Judge by direct games from the held-out openings at 40k, 80k and 120k, every seed of a size against every seed of the current size. Decided before the runs: size helps if at 120k double scores at least 55 and half at most 45 of 100, on average and with the same sign in all four pairings. If the lead of the larger network grows from 40k to 120k, they go on to 200k. If not, size is not what limits the recipe at this number of games.",
+  "runs": [
+    {
+      "name": "fow-xlstm-mixed-sq88-ch176-acpom-double-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 88,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 176,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "rnad.c_clip": 0.3,
+        "train.async_actors": 8,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 64,
+        "train.actor_device": "cuda",
+        "rnad.material": [
+          0.11,
+          0.18,
+          0.2,
+          0.3,
+          0.38
+        ]
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq44-ch88-acpom-half-s0",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 44,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 88,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 0,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "rnad.c_clip": 0.3,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.material": [
+          0.11,
+          0.18,
+          0.2,
+          0.3,
+          0.38
+        ]
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq88-ch176-acpom-double-s1",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 88,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 176,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 1,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "rnad.c_clip": 0.3,
+        "train.async_actors": 8,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 64,
+        "train.actor_device": "cuda",
+        "rnad.material": [
+          0.11,
+          0.18,
+          0.2,
+          0.3,
+          0.38
+        ]
+      }
+    },
+    {
+      "name": "fow-xlstm-mixed-sq44-ch88-acpom-half-s1",
+      "overrides": {
+        "encoding.variant": "fow",
+        "encoding.history": 1,
+        "network.arch": "xlstm",
+        "network.token": "square",
+        "network.square_dim": 44,
+        "network.mixer_layers": 2,
+        "network.mixer_dim": 128,
+        "network.enc_blocks": 4,
+        "network.channels": 88,
+        "network.nhead": 4,
+        "network.xlstm_slstm_at": [
+          1
+        ],
+        "network.xlstm_step": "recurrent",
+        "network.xlstm_slstm_backend": "cuda",
+        "rnad.lr": 0.0001,
+        "rnad.eta": 0.5,
+        "rnad.q_critic": true,
+        "train.max_batch_frames": 3000,
+        "train.total_iters": 120000,
+        "train.checkpoint_every": 5000,
+        "train.progress": false,
+        "train.seed": 1,
+        "rnad.q_correction": 1.0,
+        "network.aligned_moves": true,
+        "network.own_view": true,
+        "rnad.c_clip": 0.3,
+        "train.async_actors": 7,
+        "train.drain_per_cycle": 20,
+        "train.actor_games": 128,
+        "train.actor_device": "cuda",
+        "rnad.material": [
+          0.11,
+          0.18,
+          0.2,
+          0.3,
+          0.38
+        ]
+      }
+    }
+  ],
+  "tournament": {
+    "pair_games": 8,
+    "baselines": [
+      "random",
+      "attacker",
+      "stockfish"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_fow.jsonl"
+  }
+}
