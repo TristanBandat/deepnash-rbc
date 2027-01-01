@@ -5,7 +5,8 @@
 """Elo of the Fog of War runs across their checkpoints.
 
 Rates every player in ``results/tournament_fow.jsonl`` together, so all runs are on
-the same, latest ladder, anchored at attacker = 0. Runs of the same model with different
+the same, latest ladder, anchored at attacker = 0. Only runs with material in the reward are
+shown, a switch at the top shows all. Runs of the same model with different
 seeds are grouped. First the final recipe and the steps that led to it in one large chart,
 then the final recipe in other sizes against the games it has seen, then one chart per
 picked group (such as xLSTM square) with its variants, and one small chart per model. Clicking a graph opens a card with the model's seeds
@@ -38,11 +39,21 @@ def _(FINAL, mo):
 
 
 @app.cell
-def _(baselines, mo, models, n_games, runs):
-    mo.md(
-        f"**{models.height} models, {runs.height} runs, {n_games} games.** "
-        + ", ".join(f"{_k} {_e:.0f}" for _k, _e in baselines.items())
-    )
+def _(mo):
+    all_switch = mo.ui.switch(value=False, label="also show the runs without material in the reward")
+    return (all_switch,)
+
+
+@app.cell
+def _(all_switch, baselines, mo, models, n_games, rated, runs):
+    mo.vstack([
+        mo.md(
+            f"**{models.height} of {rated.models.height} models and {runs.height} of "
+            f"{rated.runs.height} runs are shown.** All are rated together, from {n_games} games: "
+            + ", ".join(f"{_k} {_e:.0f}" for _k, _e in baselines.items())
+        ),
+        all_switch,
+    ])
     return
 
 
@@ -52,8 +63,8 @@ def _(mo):
     ## The final model and the steps to it
 
     One colour per model. The thick dashed line is the mean over its seeds, the thin lines are
-    the seeds. All other runs are grey. The final recipe and the
-    steps that led to it are picked at the start; a model with one seed is less certain than one with two or three.
+    the seeds. All other runs are grey. At the start the models with
+    material in the reward are picked, or the steps to the final recipe if all runs are shown. A model with one seed is less certain than one with two or three.
 
     **Point at a line or checkpoint** to highlight its model, **click** it for its
     model's card. A click on a line picks its closest checkpoint.
@@ -62,15 +73,16 @@ def _(mo):
 
 
 @app.cell
-def _(STEPS, full, mo):
+def _(STEPS, all_switch, mo, seen):
     # From the full ladder, so that "what if" does not reset the picks.
     _options = {
         f"{_r['model']}  ({_r['versions']})": _r["model"]
-        for _r in full.models.sort("order").iter_rows(named=True)
+        for _r in seen.models.sort("order").iter_rows(named=True)
     }
     picker = mo.ui.multiselect(
         options=_options,
-        value=[_k for _k, _v in _options.items() if _v in STEPS],
+        value=([_k for _k, _v in _options.items() if _v in STEPS] if all_switch.value
+               else list(_options)[-8:]),
         label="models (up to 8)",
         max_selections=8,
         full_width=True,
@@ -133,13 +145,13 @@ def _(
 @app.cell(hide_code=True)
 def _(
     ROOT, SimpleNamespace, axes, baselines, before, before_games, both_sides, close_card, get_card,
-    curves, json, ladder, mean_curves, mean_of_seeds, mo, models, pl, runs, sides, xmax, ylim,
+    curves, json, ladder, mean_curves, mean_of_seeds, mo, models, pl, rated, runs, sides, xmax, ylim,
 ):
     # What the charts and cards of a ladder need: this one, and the one from before the fix.
-    now = SimpleNamespace(ladder=ladder, runs=runs, models=models, sides=sides,
+    now = SimpleNamespace(rated=rated, ladder=ladder, runs=runs, models=models, sides=sides,
                           baselines=baselines, means=mean_curves, axes=(xmax, ylim), curves=curves)
     then = before and SimpleNamespace(
-        ladder=before.ladder, runs=before.runs, models=before.models,
+        rated=before, ladder=before.ladder, runs=before.runs, models=before.models,
         sides=both_sides(before_games), baselines=before.baselines,
         means=mean_of_seeds(before.ladder), axes=axes(before.ladder, {}), curves={})
 
@@ -155,8 +167,9 @@ def _(
             return mo.md(f"**{player}** is left out by *What if*.")
         r = row.row(0, named=True)
         model = models.filter(pl.col("model") == r["model"]).row(0, named=True)
-        place_of = models["model"].to_list().index(r["model"]) + 1
-        rank = (ladder["elo"] > r["elo"]).sum() + 1
+        every = source.rated  # also the runs that are not shown
+        place_of = every.models["model"].to_list().index(r["model"]) + 1
+        rank = (every.ladder["elo"] > r["elo"]).sum() + 1
         score = sides.filter(pl.col("player") == player)["score"]
 
         lines = ["| seed | version | peak | last |", "|---|---|---|---|"]
@@ -208,13 +221,13 @@ def _(
             mo.hstack([mo.md(f"### {r['model']}"), close_card], align="center"),
             mo.md(f"Mean peak **{model['mean_peak']}** over {model['seeds']} "
                   f"seed{'s' if model['seeds'] > 1 else ''}, place {place_of} of "
-                  f"{models.height} models."),
+                  f"{every.models.height} models."),
             mo.md("\n".join(lines)),
             mo.md("\n".join(setup)),
             # Text and table apart: together, marimo puts a large gap between them.
             mo.md(f"Clicked checkpoint: **{player}**"),
             mo.md("| Elo | rank | score | games |\n|---|---|---|---|\n"
-                  f"| {r['elo']:.0f} ± {r['se']:.0f} | {rank} of {ladder.height} | "
+                  f"| {r['elo']:.0f} ± {r['se']:.0f} | {rank} of {every.ladder.height} | "
                   f"{score.mean():.0%} | {len(score)} |"),
         ], gap=0.4))
 
@@ -450,7 +463,7 @@ def _(BASELINES, PALETTE, ahead, clickable, now, pl, then, tip):
 
 
 @app.cell
-def _(FINAL, before, full, mo, pl):
+def _(FINAL, before, mo, pl, seen):
     # From the full ladder, so that "what if" does not reset the picks.
     def group_picker(rated, fixed, picked):
         sizes = {}
@@ -461,8 +474,8 @@ def _(FINAL, before, full, mo, pl):
         return mo.ui.multiselect(options=options, value=[k for k, g in options.items() if g in picked],
                                  label="groups", full_width=True)
 
-    _own = full.models.filter(pl.col("model") == FINAL)["group"].to_list()  # the group of the final model
-    after_picker = group_picker(full, fixed=True, picked=_own or full.models["group"].to_list())
+    _own = seen.models.filter(pl.col("model") == FINAL)["group"].to_list()  # the group of the final model
+    after_picker = group_picker(seen, fixed=True, picked=_own or seen.models["group"].to_list())
     before_picker = group_picker(before, fixed=False, picked=[]) if before else None
     return after_picker, before_picker
 
@@ -519,16 +532,16 @@ def _(mo):
     **darker**, the more points, with most of the change between 30 and 70. A dot in the corner marks a
     short repeat, as defined under *What if*. Empty means
     they never met. **Click a field**
-    for the games behind it, they open in the corner of the window. This map always shows all games, also those left out by *What if*.
+    for the games behind it, they open in the corner of the window. This map shows all games of the runs on it, also those left out by *What if*.
     """)
     return
 
 
 @app.cell
-def _(alt, full, mo, pl, results, set_pair, sides):
-    _order = full.runs.sort("order")["version"].to_list() + ["stockfish", "attacker"]
+def _(alt, mo, pl, results, seen, set_pair, sides):
+    _order = seen.runs.sort("order")["version"].to_list() + ["stockfish", "attacker"]
     _label = {_r["version"]: f"{_r['version']}  {_r['model']} s{_r['seed']}"
-              for _r in full.runs.iter_rows(named=True)}
+              for _r in seen.runs.iter_rows(named=True)}
     _cells = (
         results(sides.filter(pl.col("run").is_in(_order) & pl.col("rival").is_in(_order)
                              & (pl.col("run") != pl.col("rival"))), "run", "rival")
@@ -880,7 +893,7 @@ def _(Counter, SimpleNamespace, bradley_terry, describe, fork_of, math, pl, re, 
                 })
         names = {v: describe(v) for v in {r["version"] for r in rows}}
         for r in rows:
-            r["model"], r["seed"], r["token"], r["group"], r["fixed"] = names[r["version"]]
+            r["model"], r["seed"], r["token"], r["group"], r["fixed"], r["material"] = names[r["version"]]
         # The learning curve of each run. Like the ratings it needs only the games, so deleted
         # checkpoints stay in it.
         curves = {}
@@ -982,6 +995,23 @@ def _(all_games, pl):
 
 
 @app.cell
+def _(SimpleNamespace, all_switch, full, pl):
+    def only_shown(rated):
+        """Without the runs that are not shown. Their games still count, so no rating changes."""
+        if all_switch.value:
+            return rated
+        ladder = rated.ladder.filter("material")
+        runs = rated.runs.filter(pl.col("version").is_in(ladder["version"].unique().to_list()))
+        models = rated.models.filter(pl.col("model").is_in(runs["model"].unique().to_list()))
+        curves = {v: c for v, c in rated.curves.items() if v in set(runs["version"])}
+        return SimpleNamespace(baselines=rated.baselines, ladder=ladder, runs=runs, models=models,
+                               n_games=rated.n_games, curves=curves)
+
+    seen = only_shown(full)
+    return only_shown, seen
+
+
+@app.cell
 def _(all_games, drop_pairs, drop_runs, full, mo, rate, run_of):
     _runs = set(drop_runs.value)
     _pairs = {frozenset(_p.split("|")) for _p in drop_pairs.value}
@@ -995,8 +1025,14 @@ def _(all_games, drop_pairs, drop_runs, full, mo, rate, run_of):
             rated = rate(_kept)
     else:
         rated = full
+    return (rated,)
+
+
+@app.cell
+def _(only_shown, rated):
+    _shown = only_shown(rated)
     baselines, ladder, runs, models, n_games, curves = (
-        rated.baselines, rated.ladder, rated.runs, rated.models, rated.n_games, rated.curves)
+        _shown.baselines, _shown.ladder, _shown.runs, _shown.models, _shown.n_games, _shown.curves)
     return baselines, curves, ladder, models, n_games, runs
 
 

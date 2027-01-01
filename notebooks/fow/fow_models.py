@@ -15,6 +15,7 @@ class Model(NamedTuple):
     token: str  # "none" for a CNN, which has no mixer
     group: str  # network and token, e.g. "xLSTM square"; its models are variants
     fixed: bool = False  # reads each move's score at the right square
+    material: bool = False  # has material in the reward, like the final recipe
 
 
 # Groups that only make sense next to a model from another group: that model.
@@ -136,7 +137,7 @@ def describe(version: str) -> Model:
     fixed = bool(net.get("aligned_moves"))
     if not fixed and arch == "resnet" and (settings or rnad.get("neurd_center")):
         group += ", training settings"
-    return Model(name, cfg["train"]["seed"], token, group, fixed)
+    return Model(name, cfg["train"]["seed"], token, group, fixed, bool(rnad.get("material")))
 
 
 def fork_of(version: str) -> tuple[str, int] | None:
