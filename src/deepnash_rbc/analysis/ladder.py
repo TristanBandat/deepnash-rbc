@@ -59,6 +59,12 @@ class TunableTroutBot(TroutBot):
         self.engine = chess.engine.SimpleEngine.popen_uci(self._engine_path, setpgrp=True)
         self._apply_skill()
 
+    def watch_move(self) -> None:
+        """A turn whose move is already decided (see rbc_play.py). choose_move sets the side
+        to move, and without it our next move would be entered as the opponent's piece."""
+        self.board.turn = self.color
+        self.board.clear_stack()
+
     def choose_move(self, move_actions: List[chess.Move], seconds_left: float) -> Optional[chess.Move]:
         # king-capture shortcut, identical to stock TroutBot
         enemy_king_square = self.board.king(not self.color)

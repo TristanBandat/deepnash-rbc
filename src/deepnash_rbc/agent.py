@@ -157,6 +157,11 @@ class RNaDPlayer(PolicyMixin, Player):
         mv = index_to_move.get(int(action), None)  # None => pass
         return mv
 
+    def watch_move(self) -> None:
+        """A turn whose move is already decided (see rbc_play.py)."""
+        if self._is_temporal:
+            self._forward()  # only to advance the state
+
     def handle_move_result(self, requested_move: Optional[chess.Move], taken_move: Optional[chess.Move],
                            captured_opponent_piece: bool, capture_square: Optional[int]):
         self.encoder.move_result(requested_move, taken_move, captured_opponent_piece, capture_square)
