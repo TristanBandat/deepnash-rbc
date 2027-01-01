@@ -32,6 +32,20 @@
     "train.actor_device": "cuda",
     "train.drain_per_cycle": 20
   },
+  "tournament": {
+    "pair_games": 8,
+    "openings": true,
+    "baselines": [
+      "random",
+      "attacker",
+      "trout",
+      "mht"
+    ],
+    "incumbents": 5,
+    "workers": 8,
+    "threshold": 0.05,
+    "out": "results/tournament_rbc.jsonl"
+  },
   "runs": [
     {
       "name": "rbc-xlstm-sq64-acpo-cclip03-s0",
