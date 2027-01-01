@@ -1,5 +1,5 @@
 {
-  "_comment": "Does the Fog of War recipe work in RBC? The settings of v0.139.0 and v0.141.0 ([s64acpo]) without any change: the scores at the right square, the second network that judges every legal move (q_critic, q_correction 1), the board from the own side, one xLSTM memory per square, 20 new games per learner step. No material in the reward yet: its weights have to be fitted on the self-play of this run first, because the old RBC models give no clear weights. Compare with sweep_rbc_aligned.json and the best old runs at 40k and 80k.",
+  "_comment": "Does the Fog of War recipe work in RBC? The settings of v0.139.0 and v0.141.0 ([s64acpo]) with the c_clip 0.3 of the final recipe: the scores at the right square, the second network that judges every legal move (q_critic, q_correction 1), the board from the own side, one xLSTM memory per square, 20 new games per learner step. No material in the reward yet: its weights have to be fitted on the self-play of this run first, because the old RBC models give no clear weights. Compare with sweep_rbc_aligned.json and the best old runs at 40k and 80k.",
   "defaults": {
     "encoding.variant": "rbc",
     "encoding.history": 1,
@@ -22,6 +22,7 @@
     "rnad.eta": 0.5,
     "rnad.q_critic": true,
     "rnad.q_correction": 1.0,
+    "rnad.c_clip": 0.3,
     "train.max_batch_frames": 3000,
     "train.total_iters": 80000,
     "train.checkpoint_every": 5000,
@@ -33,13 +34,13 @@
   },
   "runs": [
     {
-      "name": "rbc-xlstm-sq64-acpo-s0",
+      "name": "rbc-xlstm-sq64-acpo-cclip03-s0",
       "overrides": {
         "train.seed": 0
       }
     },
     {
-      "name": "rbc-xlstm-sq64-acpo-s1",
+      "name": "rbc-xlstm-sq64-acpo-cclip03-s1",
       "overrides": {
         "train.seed": 1
       }
