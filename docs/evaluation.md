@@ -177,6 +177,9 @@ RBC the result depends a lot on who plays:
 uv run --group notebooks marimo edit notebooks/rbc/rbc_leaderboard.py
 ```
 
+`notebooks/rbc/rbc_elo.py` shows the tournament: the rating of every checkpoint of the new runs, with
+the range of the old runs as a grey band.
+
 The games are in `results/tournament_rbc.jsonl` and `results/leaderboard_rbc.jsonl`. The older
 `results/tournament.jsonl` holds the 738 models from before the corrected move output and is not
 continued on ClearML.
