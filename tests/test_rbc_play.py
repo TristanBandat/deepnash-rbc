@@ -13,7 +13,7 @@ from reconchess.bots.random_bot import RandomBot
 
 from deepnash_rbc.agent import RNaDPlayer
 from deepnash_rbc.analysis.ladder import TunableTroutBot
-from deepnash_rbc.eval import _make_opponent
+from deepnash_rbc.eval import _ensure_stockfish, _make_opponent
 from deepnash_rbc.fow.play import load_openings
 from deepnash_rbc.rbc_play import play_rbc_game, played_moves
 
@@ -109,3 +109,17 @@ def test_trout_knows_its_own_pieces_after_the_opening():
     play_rbc_game(bot, Passes(), opening=moves)
     for i, move in enumerate(moves[::2]):
         assert boards[i].color_at(move.to_square) == chess.WHITE, move
+
+
+@pytest.mark.skipif(not _ensure_stockfish(), reason="needs Stockfish")
+def test_mht_moves_although_it_may_be_mated():
+    bot = _make_opponent("mht")
+    try:
+        mated = chess.Board("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")
+        fine = chess.Board("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")
+        bot.mht.boards = [mated, fine]
+        moves = list(fine.legal_moves)
+        assert bot.choose_move(moves, 900) in moves
+        assert mated in bot.mht.boards and len(bot.mht.boards) == 2
+    finally:
+        bot.engine.quit()

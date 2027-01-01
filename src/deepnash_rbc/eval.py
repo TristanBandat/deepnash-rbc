@@ -103,8 +103,11 @@ def _make_mht():
     import chess.engine
 
     _ensure_stockfish()  # reconchess_tools.stockfish reads the env var at import
+    from reconchess_tools.example_bot import bot
     from reconchess_tools.example_bot.bot import MhtBot
     from reconchess_tools.stockfish import create_engine
+
+    bot.tqdm = iter  # it draws a progress bar for every move
 
     class SafeMhtBot(MhtBot):
         @staticmethod
@@ -125,6 +128,15 @@ def _make_mht():
 
         def choose_move(self, move_actions, seconds_left):
             self.mht.boards = [b for b in self.mht.boards if self._usable(b)]
+            possible = self.mht.boards
+            # vote() fails on boards where we are mated: they give no move to vote for
+            self.mht.boards = [b for b in possible if any(b.legal_moves)]
+            try:
+                return self._choose(move_actions, seconds_left)
+            finally:
+                self.mht.boards = possible  # they stay possible
+
+        def _choose(self, move_actions, seconds_left):
             for attempt in (1, 2):  # one retry after reviving a dead engine
                 try:
                     return super().choose_move(move_actions, seconds_left)
