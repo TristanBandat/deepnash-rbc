@@ -49,6 +49,7 @@ from .transform import transform_rewards
 from .vtrace import vtrace
 
 SENSE_SIZE = 64
+_VTRACE_BLOCK = 320  # steps at once in the fast v-trace; Fog of War games are shorter
 
 
 def lr_at_step(step: int, r, total_iters: int) -> float:
@@ -219,10 +220,13 @@ class RNaDLearner:
     def _smaller_parts(self, parts: List[CollatedBatch]) -> bool:
         """After the GPU ran out of memory: halve the frames per part, for this step and all
         later ones. False if the batch cannot be split any further. The ResNet's never is: with
-        batch normalization the parts would not add up to the whole batch."""
-        if self.arch == "resnet" or all(len(sub.lengths) == 1 for sub in parts):
+        batch normalization the parts would not add up to the whole batch. Only parts of
+        several games count: a long game on its own stays as large however often it is tried."""
+        sizes = [len(sub.lengths) * max(t.context + n for t, n in zip(sub.trajectories, sub.lengths))
+                 for sub in parts if len(sub.lengths) > 1]
+        if self.arch == "resnet" or not sizes:
             return False
-        largest = max(max(sub.lengths) * len(sub.lengths) for sub in parts)
+        largest = max(sizes)
         self.max_frames = max(1, largest // 2)
         print(f"[learner] GPU memory ran out with {largest} frames at once; going on with "
               f"at most {self.max_frames}", flush=True)
@@ -673,6 +677,8 @@ class RNaDLearner:
         sum over later steps (see vtrace.py) as one matrix product instead of a loop.
         delta_s counts at step t with the product of gamma * c_i over the steps from t to
         s, which is a difference of running sums of logarithms. Padding has delta 0.
+        Longer games go through in blocks of ``_VTRACE_BLOCK`` steps, from the last one to
+        the first, since the matrix grows with the square of the length.
         ``rewards`` per step, without them the result of each game after its last one."""
         device = self.device
         B = len(trajectories)
@@ -730,9 +736,18 @@ class RNaDLearner:
 
         log_gamma, log_clip = (math.log(max(x, 1e-30)) for x in (gamma, c_clip))
         log_c = torch.where(valid, (logp_p - behav_p).clamp(max=log_clip) + log_gamma, zero)
-        before = (log_c.cumsum(0) - log_c).T                       # [B, T], steps before t
-        weight = torch.exp(before.unsqueeze(1) - before.unsqueeze(2)).triu()   # [B, t, s]
-        vs_p = values_p + (weight @ deltas.T.unsqueeze(2)).squeeze(2).T
+        sums, later = [], None                       # later: the sum at the next block's start
+        for start in reversed(range(0, Tmax, _VTRACE_BLOCK)):
+            block = slice(start, start + _VTRACE_BLOCK)
+            upto = log_c[block].cumsum(0)
+            before = (upto - log_c[block]).T                       # [B, T], steps before t
+            weight = torch.exp(before.unsqueeze(1) - before.unsqueeze(2)).triu()   # [B, t, s]
+            total = (weight @ deltas[block].T.unsqueeze(2)).squeeze(2).T
+            if later is not None:
+                total = total + torch.exp(upto[-1] - before.T) * later
+            later = total[0]
+            sums.append(total)
+        vs_p = values_p + torch.cat(sums[::-1])
 
         vs_next = torch.zeros((Tmax, B), device=device)
         vs_next[:-1] = vs_p[1:]

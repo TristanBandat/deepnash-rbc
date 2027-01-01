@@ -62,6 +62,22 @@ def test_vtrace(scale):
             torch.testing.assert_close(fast, loop, rtol=1e-3, atol=1e-3)
 
 
+@pytest.mark.parametrize("longest", [319, 320, 321, 1400])
+def test_vtrace_of_long_games_in_blocks(longest, monkeypatch):
+    cfg = Config(encoding=EncodingConfig(history=1), network=NetworkConfig(channels=8, blocks=1),
+                 train=TrainConfig(device="cpu"), rnad=RNaDConfig(eta=0.5))
+    learner = RNaDLearner(cfg, DeepNashNet(cfg.encoding, cfg.network), CPU)
+    torch.manual_seed(0)
+    lengths = [longest, 1, 330, 40]
+    args = ([Trajectory(z=z) for z in (1.0, -1.0, 0.0, 1.0)], lengths,
+            *(torch.randn(sum(lengths)) * k for k in (0.5, 0.1, 0.1, 0.1)))
+    sides, triu = [], torch.Tensor.triu
+    monkeypatch.setattr(torch.Tensor, "triu", lambda x: sides.append(x.shape[1]) or triu(x))
+    for fast, loop in zip(learner._vtrace_fast(*args), learner._vtrace_legacy(*args)):
+        torch.testing.assert_close(fast, loop, rtol=1e-4, atol=1e-4)
+    assert max(sides) <= 320  # the memory grows with the square of this, not of the length
+
+
 def _learner(arch: str, token: str) -> tuple[RNaDLearner, list[Trajectory]]:
     """The full recipe in small, and games of 3 to 150 moves."""
     from deepnash_rbc.config import apply_variant
@@ -142,6 +158,25 @@ def test_a_batch_that_cannot_be_split_still_fails(monkeypatch):
 
     def accumulate(col, scale):
         raise torch.OutOfMemoryError("test")
+
+    monkeypatch.setattr(learner, "_accumulate", accumulate)
+    with pytest.raises(torch.OutOfMemoryError):
+        learner.update(games)
+
+
+@pytest.mark.parametrize("budget", [0, 100])
+def test_a_game_too_long_on_its_own_fails_instead_of_trying_forever(budget, monkeypatch):
+    learner, games = _learner("xlstm", "square")
+    learner.max_frames = budget
+    short, _, long = games
+    games, longest, tries = [short] * 6 + [long], len(long), []
+
+    def accumulate(col, scale):
+        tries.append(len(col.lengths))
+        assert len(tries) < 200, "tries forever"
+        if max(col.lengths) == longest:
+            raise torch.OutOfMemoryError("test")
+        return torch.zeros(4)
 
     monkeypatch.setattr(learner, "_accumulate", accumulate)
     with pytest.raises(torch.OutOfMemoryError):
