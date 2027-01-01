@@ -7,11 +7,13 @@ from pathlib import Path
 import chess
 import pytest
 import torch
+from reconchess.bots import attacker_bot
 from reconchess.bots.attacker_bot import AttackerBot
 from reconchess.bots.random_bot import RandomBot
 
 from deepnash_rbc.agent import RNaDPlayer
 from deepnash_rbc.analysis.ladder import TunableTroutBot
+from deepnash_rbc.eval import _make_opponent
 from deepnash_rbc.fow.play import load_openings
 from deepnash_rbc.rbc_play import play_rbc_game, played_moves
 
@@ -56,6 +58,14 @@ def test_attacker_keeps_its_attack_for_after_the_opening():
     moves = [chess.Move.from_uci(m) for m in ("a2a3", "a7a6", "h2h3", "h7h6")]
     winner, _, history = play_rbc_game(bot, Passes(), opening=moves)
     assert played_moves(history)[4::2] == attack and winner == chess.WHITE
+
+
+def test_attacker_does_not_run_out_of_moves_over_many_games():
+    for _ in range(30):
+        bot = _make_opponent("attacker")
+        assert bot.move_sequence in attacker_bot.QUICK_ATTACKS and bot.move_sequence
+        winner, _, _ = play_rbc_game(bot, Passes())
+        assert winner == chess.WHITE
 
 
 class CountingNet:

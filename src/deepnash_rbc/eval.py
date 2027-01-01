@@ -203,7 +203,11 @@ def _make_opponent(name: str):
     if name == "random":
         return RandomBot()
     if name == "attacker":
-        return AttackerBot()
+        bot = AttackerBot()
+        # As white it takes its moves out of a list that all games of the process share:
+        # without a copy it only passes after a few games.
+        bot.move_sequence = list(bot.move_sequence)
+        return bot
     if name == "trout":
         return _make_trout()
     if name == "mht":
